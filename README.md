@@ -3,14 +3,15 @@
 Exactly-once business effects for duplicate-prone events, on .NET 10 and PostgreSQL.
 
 ```bash
-dotnet add package IdemPipeline --version 0.1.0
+dotnet add package IdemPipeline
 ```
 
-> **Status:** v0.1.0 is prepared for NuGet (`IdemPipeline`) but not yet published. Until it is, build the package
-> locally with `dotnet pack src/IdemPipeline -c Release -o artifacts` and add `artifacts` as a local NuGet source.
+Published on NuGet: <https://www.nuget.org/packages/IdemPipeline> (library 0.1.0). Repository release v0.2.0 contains the library and the sample app, with 104 tests.
+
 > Targets `net10.0` only (see [net8.0 TODO](docs/GETTING-STARTED.md#target-frameworks)).
 
 [![CI](https://github.com/mahmood-ali-hunain/idempipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/mahmood-ali-hunain/idempipeline/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/nuget/v/IdemPipeline.svg)](https://www.nuget.org/packages/IdemPipeline)
 
 ## Overview
 
