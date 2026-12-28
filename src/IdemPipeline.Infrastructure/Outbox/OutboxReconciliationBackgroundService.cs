@@ -44,10 +44,11 @@ public sealed partial class OutboxReconciliationBackgroundService(
                         .Stuck(db, clock.GetUtcNow(), reconciliation, dispatcher)
                         .CountAsync(stoppingToken);
 
+                    // A level, not an increment: every check replaces the gauge with the current count (0 included).
+                    IdemPipelineMetrics.SetOutboxStuck(stuck);
                     if (stuck > 0)
                     {
                         LogStuck(logger, stuck, reconciliation.StuckMultiplier, dispatcher.ProcessingLeaseSeconds);
-                        IdemPipelineMetrics.OutboxStuckCount.Add(stuck);
                     }
                 }
 

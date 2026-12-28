@@ -31,7 +31,7 @@ normal, and our job is to make them harmless.
 
 **The one tool we lean on:** PostgreSQL transactions plus unique indexes. Every piece below
 reduces to "write a row whose uniqueness is enforced by the database, in the same transaction
-as the effect". Redis is used only to make things faster or fairer, never to make them correct.
+as the effect". No external lock or cache is involved in correctness.
 
 **Why `INSERT ... ON CONFLICT DO NOTHING` and not "catch the duplicate-key exception":**
 in PostgreSQL, an error inside a transaction aborts the whole transaction, and every later
@@ -564,7 +564,6 @@ effect.
 | Events arrive out of order | Sequence check + quarantine (§4) |
 | Poison message | Retry policy + DLQ (§5) |
 | Replay of something that half-worked | Replay through inbox, original `MessageId` (§5 → §2) |
-| Redis goes down | Nothing breaks: Redis was never in the correctness path |
 | External effect of unknown outcome | `Uncertain` key status: retries get `409` until an operator resolves it (below) |
 | Dispatcher dead, rows stuck in `Processing` | Reconciliation service + `GET /api/outbox/stuck` (below) |
 
@@ -581,7 +580,7 @@ charge plus "not-applied" plus a retry would collide with the Charges unique ind
 published an event for an operation nobody can vouch for.
 
 **Reconciliation.** Every `CheckIntervalMinutes`, a read-only service counts `Processing` rows claimed more than
-`StuckMultiplier × ProcessingLeaseSeconds` ago, then logs a warning and adds to `idempipeline.outbox.stuck`. There's
+`StuckMultiplier × ProcessingLeaseSeconds` ago, then logs a warning and sets the `idempipeline.outbox.stuck` gauge (`idempipeline_outbox_stuck` on `/metrics`) to the current stuck count; the gauge is set to 0 when nothing is stuck. There's
 no claim-time column: a Processing row's `NextAttemptAt` is its lease expiry (claim + lease), so the claim time
 is derived from it.
 

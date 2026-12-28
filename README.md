@@ -203,7 +203,7 @@ Run the tests (Docker must be running; they start their own Postgres containers)
 dotnet test tests/IdemPipeline.Tests
 ```
 
-To run the API outside Docker: `docker compose up -d postgres redis`, then
+To run the API outside Docker: `docker compose up -d postgres`, then
 `dotnet run --project src/IdemPipeline.Api` (listens on `http://localhost:5080`).
 
 
@@ -272,8 +272,8 @@ sequenced against the Charge's event stream. The cumulative total of several ref
 ## Design decisions
 
 - **Unique index as the concurrency primitive.** A check-then-insert on the key races: two requests can both see
-  "not exists". `INSERT` against a unique index on `(TenantId, Key)` lets PostgreSQL pick one winner. Redis is never
-  in the correctness path.
+  "not exists". `INSERT` against a unique index on `(TenantId, Key)` lets PostgreSQL pick one winner. The database is the only
+  coordination point; no external lock or cache is involved.
 - **Transactional outbox with a lease-based claim.** The event row commits with the business change. The
   dispatcher claims rows with `FOR UPDATE SKIP LOCKED` and sets a lease (`ProcessingLeaseSeconds`), so a crashed
   worker's rows become claimable again. A reconciliation service reports rows stuck past a multiple of the lease.
@@ -307,10 +307,11 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
 ## Observability and operations
 
 - OpenTelemetry metrics and traces (meter and source `IdemPipeline`), exported over OTLP when
-  `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Counters cover requests, duplicates, conflicts, dispatches, dead letters,
-  replays and stuck rows; a histogram records outbox lag.
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Counters cover requests, duplicates, conflicts, dispatches, dead letters and
+  replays; a histogram records outbox lag; `idempipeline.outbox.stuck` is a **gauge** holding the number of outbox rows
+  currently stuck in `Processing`, replaced (not incremented) on every reconciliation check.
 - Prometheus endpoint at `/metrics` mirroring the main counters (`idempipeline_idempotency_duplicates_total`,
-  `idempipeline_outbox_dispatched_total`, and others).
+  `idempipeline_outbox_dispatched_total`, and others) plus the gauge `idempipeline_outbox_stuck`. The mirrors are unlabelled.
 - `/health/live` and `/health/ready` return JSON; readiness checks Postgres and outbox lag
   (`Degraded` above 10, `Unhealthy` above 100 rows unpublished for more than 5 minutes). Check bodies never contain
   exception text.
