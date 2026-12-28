@@ -21,6 +21,9 @@ internal sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outb
         builder.Property(m => m.Attempts).IsRequired();
         builder.Property(m => m.CreatedAt).IsRequired();
 
+        // Fencing token (nullable): see OutboxMessage.LeaseToken.
+        builder.Property(m => m.LeaseToken);
+
         // Two events can never claim the same slot in an aggregate's history.
         builder.HasIndex(m => new { m.AggregateType, m.AggregateId, m.SequenceNumber }).IsUnique();
 
