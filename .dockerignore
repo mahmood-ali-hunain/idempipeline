@@ -6,6 +6,6 @@
 .git/
 **/node_modules/
 
-# Not needed at runtime (and not copied by src/IdemPipeline.Api/Dockerfile).
+# Not needed at runtime (and not copied by src/IdemPipeline.Sample/Dockerfile).
 tests/
 docs/

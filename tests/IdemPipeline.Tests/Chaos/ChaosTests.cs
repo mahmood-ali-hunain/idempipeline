@@ -1,12 +1,15 @@
+using IdemPipeline.Sample.Notifications;
+using IdemPipeline.Sample.Consumers;
+using IdemPipeline.Sample.Persistence;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
-using IdemPipeline.Api.Charges;
-using IdemPipeline.Domain.DeadLetter;
-using IdemPipeline.Domain.Idempotency;
-using IdemPipeline.Domain.Outbox;
-using IdemPipeline.Infrastructure.Inbox;
-using IdemPipeline.Infrastructure.Persistence;
+using IdemPipeline.Sample.Charges;
+using IdemPipeline.DeadLetter;
+using IdemPipeline.Idempotency;
+using IdemPipeline.Outbox;
+using IdemPipeline.Inbox;
+using IdemPipeline.Persistence;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -225,7 +228,7 @@ public sealed class ChaosTests(ChaosApiFixture fixture, DeadDispatcherApiFixture
         // (An open DB transaction is the only way to pause a request deterministically without a
         // test-only hook in the endpoint.)
         await using var scope = fixture.CreateScope();
-        var winnerDb = scope.ServiceProvider.GetRequiredService<IdemPipelineDbContext>();
+        var winnerDb = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
         await using var winnerTx = await winnerDb.Database.BeginTransactionAsync();
         winnerDb.IdempotencyKeys.Add(new IdempotencyKey(tenant, key, new string('0', 64), DateTimeOffset.UtcNow));
         await winnerDb.SaveChangesAsync();
@@ -279,7 +282,7 @@ public sealed class ChaosTests(ChaosApiFixture fixture, DeadDispatcherApiFixture
         await response.Content.ReadFromJsonAsync<ChargeResponse>()
         ?? throw new InvalidOperationException("Response body was empty.");
 
-    private static Task<OutboxMessage> SingleOutboxAsync(IdemPipelineDbContext db, Guid chargeId)
+    private static Task<OutboxMessage> SingleOutboxAsync(SampleDbContext db, Guid chargeId)
     {
         var aggregateId = chargeId.ToString();
         return db.OutboxMessages.AsNoTracking()

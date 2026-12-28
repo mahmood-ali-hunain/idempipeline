@@ -18,11 +18,11 @@ services:
       timeout: 3s
       retries: 10
 
-  # The API itself, built from src/IdemPipeline.Api/Dockerfile. Reachable on http://localhost:5080.
+  # The API itself, built from src/IdemPipeline.Sample/Dockerfile. Reachable on http://localhost:5080.
   api:
     build:
       context: .
-      dockerfile: src/IdemPipeline.Api/Dockerfile
+      dockerfile: src/IdemPipeline.Sample/Dockerfile
     container_name: idempipeline-api
     environment:
       # Same credentials as the postgres service above; "postgres" is its compose service name.

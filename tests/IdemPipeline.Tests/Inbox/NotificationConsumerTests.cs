@@ -1,5 +1,6 @@
-using IdemPipeline.Domain.Outbox;
-using IdemPipeline.Infrastructure.Inbox;
+using IdemPipeline.Sample.Notifications;
+using IdemPipeline.Outbox;
+using IdemPipeline.Inbox;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;

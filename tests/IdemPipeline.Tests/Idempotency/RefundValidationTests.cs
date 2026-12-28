@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
-using IdemPipeline.Api.Charges;
-using IdemPipeline.Api.Refunds;
+using IdemPipeline.Sample.Charges;
+using IdemPipeline.Sample.Refunds;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 

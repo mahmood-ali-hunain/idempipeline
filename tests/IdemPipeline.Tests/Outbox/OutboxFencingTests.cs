@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using IdemPipeline.Domain.Outbox;
+using IdemPipeline.Outbox;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;

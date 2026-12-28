@@ -1,6 +1,6 @@
 using System.Net.Http.Json;
-using IdemPipeline.Api.Idempotency;
-using IdemPipeline.Api.Security;
+using IdemPipeline.Idempotency;
+using IdemPipeline.Security;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 

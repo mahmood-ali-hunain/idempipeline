@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
-using IdemPipeline.Domain.Outbox;
-using IdemPipeline.Infrastructure.Inbox;
+using IdemPipeline.Outbox;
+using IdemPipeline.Inbox;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;

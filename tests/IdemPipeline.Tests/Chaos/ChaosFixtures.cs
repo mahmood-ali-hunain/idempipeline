@@ -1,5 +1,5 @@
-using IdemPipeline.Api.Idempotency;
-using IdemPipeline.Infrastructure.Outbox;
+using IdemPipeline.Idempotency;
+using IdemPipeline.Outbox;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -15,7 +15,7 @@ public sealed class ChaosApiFixture : IdemPipelineApiFixture
     public const int ChaosLockTimeoutSeconds = 1;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder) =>
-        builder.UseSetting($"{IdempotencyOptions.SectionName}:{nameof(IdempotencyOptions.LockTimeoutSeconds)}",
+        builder.UseSetting($"{IdemPipelineOptions.SectionName}:{nameof(IdemPipelineOptions.LockTimeoutSeconds)}",
             ChaosLockTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
 }
 

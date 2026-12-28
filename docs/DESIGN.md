@@ -170,7 +170,7 @@ effect happened but the key wasn't recorded, or the reverse.
 
 ### Implementation
 
-The implementation lives in `src/IdemPipeline.Api/Idempotency/IdempotencyMiddleware.cs`, and
+The implementation lives in `src/IdemPipeline/Idempotency/IdempotencyMiddleware.cs`, and
 the schema in the `InitialCreate` migration. It differs from the sketch above in these ways:
 
 - **Schema:** the table is `IdempotencyKeys`, with a surrogate `Id` (uuid v7) primary key and

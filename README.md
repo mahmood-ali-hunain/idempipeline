@@ -2,6 +2,14 @@
 
 Exactly-once business effects for duplicate-prone events, on .NET 10 and PostgreSQL.
 
+```bash
+dotnet add package IdemPipeline --version 0.1.0
+```
+
+> **Status:** v0.1.0 is prepared for NuGet (`IdemPipeline`) but not yet published. Until it is, build the package
+> locally with `dotnet pack src/IdemPipeline -c Release -o artifacts` and add `artifacts` as a local NuGet source.
+> Targets `net10.0` only (see [net8.0 TODO](docs/GETTING-STARTED.md#target-frameworks)).
+
 [![CI](https://github.com/mahmood-ali-hunain/idempipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/mahmood-ali-hunain/idempipeline/actions/workflows/ci.yml)
 
 ## Overview
@@ -17,9 +25,38 @@ ordering and a dead-letter queue with safe replay. Exactly-once *delivery* is no
 when crashes are possible. The guarantee covers effects inside the service's own PostgreSQL database. An external
 call is exactly-once only if the external system also honors an idempotency key.
 
-**Scope.** This is a focused reference implementation of the pattern, not a drop-in payments platform. It has no broker
-adapter, a deliberately small domain (charges and refunds) and static API keys. The known gaps are listed in
+**Scope.** The repository holds the reusable library (`src/IdemPipeline`) and a sample application (`src/IdemPipeline.Sample`:
+charges and refunds, static API keys). The library has no broker adapter and ships no migrations: you generate them from your own
+DbContext. The sample is a demonstration, not a payments platform. The known gaps are listed in
 [docs/SECURITY.md](docs/SECURITY.md) ("Known limits") and in [docs/DESIGN.md](docs/DESIGN.md).
+
+## Use it in your app
+
+```csharp
+// DbContext: register the library's tables next to your own.
+protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyIdemPipeline();
+
+// Program.cs
+builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
+builder.Services.AddIdemPipeline<AppDbContext>();
+builder.Services.AddIdemPipelineOutbox();
+builder.Services.AddIdemPipelineInbox();
+builder.Services.AddIdemPipelineSecurity(o => builder.Configuration.GetSection("Security").Bind(o));
+builder.Services.AddIdemPipelineHealthChecks();
+// ...
+app.UseAuthentication(); app.UseAuthorization();
+app.UseIdempotency<AppDbContext>();
+app.MapIdemPipelineAdminEndpoints(o => o.RequireAuthorizationPolicy = "Admin");
+
+// In a POST endpoint: write the effect and the event; the middleware's transaction commits both with the key.
+db.Charges.Add(charge);
+await outbox.WriteAsync(new OutboxEvent("Charge", charge.Id.ToString(), 1, "ChargeCreated", json), ct);
+await db.SaveChangesAsync(ct);
+```
+
+Full walkthrough: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md). Extension points (tenant resolution, publishers,
+consumers, admin policy): [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md). Adding it to an existing app:
+[docs/MIGRATION-GUIDE.md](docs/MIGRATION-GUIDE.md). A complete working host: [src/IdemPipeline.Sample](src/IdemPipeline.Sample).
 
 ## Screenshots
 
@@ -43,7 +80,7 @@ Captured from the running Docker Compose stack (see [scripts/capture-demo.ps1](s
 flowchart LR
     Client(["Client"])
 
-    subgraph API["IdemPipeline.Api"]
+    subgraph API["Host app (IdemPipeline.Sample)"]
         MW["Idempotency middleware<br/>Idempotency-Key + tenant"]
         CE["POST /api/charges, /api/refunds"]
         RES["POST /api/idempotency/{key}/resolve"]
@@ -203,8 +240,8 @@ Run the tests (Docker must be running; they start their own Postgres containers)
 dotnet test tests/IdemPipeline.Tests
 ```
 
-To run the API outside Docker: `docker compose up -d postgres`, then
-`dotnet run --project src/IdemPipeline.Api` (listens on `http://localhost:5080`).
+The sample host (`src/IdemPipeline.Sample`) is the reference for wiring the library. To run it outside Docker: `docker compose up -d postgres`, then
+`dotnet run --project src/IdemPipeline.Sample` (listens on `http://localhost:5080`).
 
 
 ## Creating an API key
@@ -320,7 +357,7 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
 
 ## Testing
 
-The suite is made of integration and chaos tests that run against real PostgreSQL in Testcontainers (no database fakes). There are no unit or property tests yet, and time-dependent waits use real clocks and polling. Run it with `dotnet test`; CI runs it on pushes and pull requests to `main`. Categories:
+**104 tests** (77 original behavior tests, unchanged by the extraction, plus 27 consumer-API tests). The suite is made of integration and chaos tests that run against real PostgreSQL in Testcontainers (no database fakes). There are no unit or property tests yet, and time-dependent waits use real clocks and polling. Run it with `dotnet test`; CI runs it on pushes and pull requests to `main`. Categories:
 
 - Idempotency: concurrent duplicates, key reuse, missing headers, uncertain outcomes, refunds
 - Outbox dispatcher: lease claim, retries, dead-lettering, lease-token fencing
@@ -328,6 +365,7 @@ The suite is made of integration and chaos tests that run against real PostgreSQ
 - DLQ: listing and replay without double apply
 - Security: API-key auth, tenant isolation, rate limiting, input validation, audit log, startup guards
 - Health and pruning
+- Library consumer API: option validation at startup, production guards, `ApplyIdemPipeline`, `UseIdempotency<TDbContext>`, `IOutboxWriter`, custom `ITenantProvider` and `IEventPublisher`, admin endpoint policy
 - Chaos (simulated failures, not real process kills): rollback mid-transaction, 10 parallel identical requests, a dispatcher restart that picks up an orphaned expired-lease row,
   out-of-order delivery, replay, lock timeout
 
@@ -335,14 +373,31 @@ The suite is made of integration and chaos tests that run against real PostgreSQ
 (one `201`, nine `200` or `409`). With the API running: `k6 run scripts/loadtest.js`. See
 [scripts/README.md](scripts/README.md).
 
-## Prior art and comparison
+## Prior art / Related packages
 
-Outbox and inbox libraries exist for .NET (for example MassTransit's transactional outbox and DotNetCore.CAP), and
-there are idempotency libraries in other ecosystems. They are generally embedded in a service alongside a message
-broker. IdemPipeline is a self-contained service that shows the full chain on one PostgreSQL database and ships no
-broker adapter. [docs/COMPARISON.md](docs/COMPARISON.md) compares them based on each project's public
-documentation at the time of writing; verify against current docs before relying on it.
+**[IdempotentAPI](https://www.nuget.org/profiles/ikyriakidis)** (by Ioannis Kyriakidis; roughly 700k downloads reported on
+its NuGet profile) is the established .NET library for HTTP-level idempotency. It uses ASP.NET Core filters, stores
+responses in a distributed cache (Redis, FusionCache) and guards concurrent duplicates with distributed locks (RedLock,
+Madelson). If you only need "replay the same HTTP response for a repeated request", it does that well, and it is the
+right choice when you already run Redis.
 
+It covers the HTTP layer. It does not provide a transactional outbox, a leased dispatcher, consumer inbox dedupe,
+per-aggregate ordering, dead-letter replay, an uncertain-outcome state, or pipeline-wide observability.
+
+IdemPipeline targets the other half: **the whole exactly-once-effects pipeline**, inside one PostgreSQL database. Its
+concurrency primitive is a **unique index** (`(TenantId, Key)` for requests, `(ConsumerName, MessageId)` for the inbox),
+not a distributed lock or cache, so the idempotency key, the business row and the outbox row commit in a single
+transaction. There is no Redis or lock service to run, and no window where the cache says "done" but the database
+disagrees. The trade-off: it needs PostgreSQL and EF Core, and it does not cache arbitrary responses.
+
+The two are **complementary, not competing**: IdempotentAPI answers "did I already see this HTTP request?";
+IdemPipeline answers "was this business effect applied once, and did its event reach every consumer once, in order?".
+Figures and package details above come from each project's public pages at the time of writing; verify them against the
+current NuGet listings.
+
+Other outbox/inbox libraries exist for .NET (for example MassTransit's transactional outbox and DotNetCore.CAP). They are
+generally embedded alongside a message broker; IdemPipeline ships no broker adapter.
+[docs/COMPARISON.md](docs/COMPARISON.md) compares them based on public documentation; verify before relying on it.
 ## License
 
 MIT. See [LICENSE](LICENSE).

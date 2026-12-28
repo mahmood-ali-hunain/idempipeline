@@ -1,5 +1,5 @@
-using IdemPipeline.Domain.DeadLetter;
-using IdemPipeline.Domain.Outbox;
+using IdemPipeline.DeadLetter;
+using IdemPipeline.Outbox;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;

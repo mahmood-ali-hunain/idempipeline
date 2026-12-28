@@ -21,7 +21,7 @@ Start Postgres and the API first:
 
 ```powershell
 docker compose up -d
-dotnet run --project src/IdemPipeline.Api -c Release   # listens on http://localhost:5080
+dotnet run --project src/IdemPipeline.Sample -c Release   # listens on http://localhost:5080
 ```
 
 Then, from the repo root:

@@ -1,7 +1,8 @@
+using IdemPipeline.Sample.Persistence;
 using System.Net;
 using System.Text.Json;
-using IdemPipeline.Api.Health;
-using IdemPipeline.Infrastructure.Persistence;
+using IdemPipeline.Health;
+using IdemPipeline.Persistence;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,7 +51,7 @@ public sealed class HealthCheckTests(IdemPipelineApiFixture fixture) : IClassFix
         // test: NextAttemptAt is pushed into the future before the commit, so they are never due.
         await using (var scope = fixture.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<IdemPipelineDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
             await using var transaction = await db.Database.BeginTransactionAsync();
             foreach (var aggregateId in aggregateIds)
             {
