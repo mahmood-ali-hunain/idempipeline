@@ -1,8 +1,9 @@
-using IdemPipeline.Api.Charges;
-using IdemPipeline.Api.Idempotency;
-using IdemPipeline.Infrastructure;
-using IdemPipeline.Infrastructure.Outbox;
-using IdemPipeline.Infrastructure.Persistence;
+using IdemPipeline.Sample.Persistence;
+using IdemPipeline.Sample.Charges;
+using IdemPipeline.Idempotency;
+using IdemPipeline;
+using IdemPipeline.Outbox;
+using IdemPipeline.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -38,8 +39,8 @@ public class IdemPipelineApiFixture : IAsyncLifetime
         await _postgres.StartAsync();
 
         // Migrate before the host starts, so the dispatcher's first poll finds the tables.
-        var dbOptions = new DbContextOptionsBuilder<IdemPipelineDbContext>().UseNpgsql(ConnectionString).Options;
-        await using (var db = new IdemPipelineDbContext(dbOptions))
+        var dbOptions = new DbContextOptionsBuilder<SampleDbContext>().UseNpgsql(ConnectionString).Options;
+        await using (var db = new SampleDbContext(dbOptions))
         {
             await db.Database.MigrateAsync();
         }
@@ -48,12 +49,12 @@ public class IdemPipelineApiFixture : IAsyncLifetime
         {
             // "Testing" skips the Development-only startup migration; the fixture migrated above.
             builder.UseEnvironment("Testing");
-            builder.UseSetting($"ConnectionStrings:{DependencyInjection.PostgresConnectionName}", ConnectionString);
+            builder.UseSetting($"ConnectionStrings:{IdemPipelineDefaults.PostgresConnectionName}", ConnectionString);
             builder.UseSetting(ChargeEndpoints.AllowSimulatedFailureSetting, "true");
             builder.UseSetting(ChargeEndpoints.AllowSimulatedUncertaintySetting, "true");
             // Dev/Testing convenience: existing tests identify the tenant with X-Tenant-Id. Security tests turn this off.
             builder.UseSetting("Security:AllowHeaderTenantFallback", "true");
-            builder.UseSetting($"{IdempotencyOptions.SectionName}:{nameof(IdempotencyOptions.LockTimeoutSeconds)}",
+            builder.UseSetting($"{IdemPipelineOptions.SectionName}:{nameof(IdemPipelineOptions.LockTimeoutSeconds)}",
                 LockTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.UseSetting($"{OutboxDispatcherOptions.SectionName}:{nameof(OutboxDispatcherOptions.PollIntervalSeconds)}",
                 DispatcherPollIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -85,24 +86,24 @@ public class IdemPipelineApiFixture : IAsyncLifetime
     public AsyncServiceScope CreateScope() => Factory.Services.CreateAsyncScope();
 
     /// <summary>Runs a query on a fresh DbContext, outside any request.</summary>
-    public async Task<T> QueryAsync<T>(Func<IdemPipelineDbContext, Task<T>> query)
+    public async Task<T> QueryAsync<T>(Func<SampleDbContext, Task<T>> query)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        return await query(scope.ServiceProvider.GetRequiredService<IdemPipelineDbContext>());
+        return await query(scope.ServiceProvider.GetRequiredService<SampleDbContext>());
     }
 
     /// <summary>Runs a write on a fresh DbContext, outside any request.</summary>
-    public async Task ExecuteAsync(Func<IdemPipelineDbContext, Task> action)
+    public async Task ExecuteAsync(Func<SampleDbContext, Task> action)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        await action(scope.ServiceProvider.GetRequiredService<IdemPipelineDbContext>());
+        await action(scope.ServiceProvider.GetRequiredService<SampleDbContext>());
     }
 
     /// <summary>
     /// Polls <paramref name="query"/> until <paramref name="condition"/> holds or <paramref name="timeout"/>
     /// passes. Returns the last value read either way, so the caller's asserts show what was seen.
     /// </summary>
-    public async Task<T> WaitForAsync<T>(Func<IdemPipelineDbContext, Task<T>> query, Func<T, bool> condition, TimeSpan timeout)
+    public async Task<T> WaitForAsync<T>(Func<SampleDbContext, Task<T>> query, Func<T, bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (true)

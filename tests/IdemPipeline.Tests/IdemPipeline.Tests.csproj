@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <IsPackable>false</IsPackable>
@@ -6,8 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\IdemPipeline.Infrastructure\IdemPipeline.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\IdemPipeline.Api\IdemPipeline.Api.csproj" />
+    <ProjectReference Include="..\..\src\IdemPipeline.Sample\IdemPipeline.Sample.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,3 +29,4 @@
   </ItemGroup>
 
 </Project>
+

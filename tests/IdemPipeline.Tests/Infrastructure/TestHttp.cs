@@ -1,5 +1,5 @@
 using System.Net.Http.Json;
-using IdemPipeline.Api.Idempotency;
+using IdemPipeline.Idempotency;
 
 namespace IdemPipeline.Tests.Infrastructure;
 

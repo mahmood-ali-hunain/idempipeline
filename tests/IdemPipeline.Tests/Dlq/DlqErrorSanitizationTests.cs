@@ -1,5 +1,5 @@
 using System.Net;
-using IdemPipeline.Domain.DeadLetter;
+using IdemPipeline.DeadLetter;
 using IdemPipeline.Tests.Infrastructure;
 
 namespace IdemPipeline.Tests.Dlq;

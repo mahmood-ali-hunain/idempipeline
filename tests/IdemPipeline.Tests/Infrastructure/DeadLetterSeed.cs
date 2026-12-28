@@ -1,5 +1,5 @@
-using IdemPipeline.Domain.DeadLetter;
-using IdemPipeline.Domain.Outbox;
+using IdemPipeline.DeadLetter;
+using IdemPipeline.Outbox;
 
 namespace IdemPipeline.Tests.Infrastructure;
 

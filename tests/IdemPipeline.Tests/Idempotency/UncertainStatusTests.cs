@@ -1,6 +1,5 @@
 using System.Net;
-using IdemPipeline.Api.Idempotency;
-using IdemPipeline.Domain.Idempotency;
+using IdemPipeline.Idempotency;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using static IdemPipeline.Tests.Infrastructure.TestHttp;

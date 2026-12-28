@@ -43,7 +43,7 @@ Captured from the running Docker Compose stack (see [scripts/capture-demo.ps1](s
 flowchart LR
     Client(["Client"])
 
-    subgraph API["IdemPipeline.Api"]
+    subgraph API["IdemPipeline.Sample"]
         MW["Idempotency middleware<br/>Idempotency-Key + tenant"]
         CE["POST /api/charges, /api/refunds"]
         RES["POST /api/idempotency/{key}/resolve"]
@@ -204,7 +204,7 @@ dotnet test tests/IdemPipeline.Tests
 ```
 
 To run the API outside Docker: `docker compose up -d postgres`, then
-`dotnet run --project src/IdemPipeline.Api` (listens on `http://localhost:5080`).
+`dotnet run --project src/IdemPipeline.Sample` (listens on `http://localhost:5080`).
 
 
 ## Creating an API key

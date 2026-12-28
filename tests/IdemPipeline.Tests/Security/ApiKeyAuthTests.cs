@@ -1,5 +1,5 @@
 using System.Net;
-using IdemPipeline.Api.Security;
+using IdemPipeline.Security;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;

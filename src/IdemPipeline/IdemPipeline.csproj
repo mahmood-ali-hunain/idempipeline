@@ -1,0 +1,52 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- net8.0 multi-targeting is evaluated in Phase 3 (needs the net8 targeting pack + EF 8.x/Npgsql 8.x lines). -->
+    <TargetFramework>net10.0</TargetFramework>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Public types are documented progressively; CS1591 (missing XML comment) and CS1573 (partial param docs) must not block the build. -->
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+
+    <PackageId>IdemPipeline</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>Mahmood Ali Hunain</Authors>
+    <Description>Exactly-once effects pipeline for ASP.NET Core on PostgreSQL: idempotency keys, transactional outbox, leased dispatcher, inbox dedupe, per-aggregate ordering, DLQ replay, uncertain outcomes, multi-tenant security and observability.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/mahmood-ali-hunain/idempipeline</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/mahmood-ali-hunain/idempipeline</PackageProjectUrl>
+    <PackageTags>dotnet;aspnetcore;idempotency;transactional-outbox;inbox-pattern;postgresql;distributed-systems;reliability;dead-letter-queue</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!-- Same implicit usings the Web SDK gives an application (a plain library project does not get them). -->
+  <ItemGroup>
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="prometheus-net.AspNetCore" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
+
+
+

@@ -1,5 +1,5 @@
-using IdemPipeline.Api.Charges;
-using IdemPipeline.Domain.Outbox;
+using IdemPipeline.Sample.Charges;
+using IdemPipeline.Outbox;
 
 namespace IdemPipeline.Tests.Infrastructure;
 

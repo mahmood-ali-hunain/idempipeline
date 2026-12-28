@@ -1,5 +1,5 @@
-using IdemPipeline.Domain.Idempotency;
-using IdemPipeline.Infrastructure.Pruning;
+using IdemPipeline.Idempotency;
+using IdemPipeline.Pruning;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;

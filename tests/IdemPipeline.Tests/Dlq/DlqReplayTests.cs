@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
-using IdemPipeline.Api.Dlq;
-using IdemPipeline.Domain.Outbox;
+using IdemPipeline.DeadLetter;
+using IdemPipeline.Outbox;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 

@@ -1,10 +1,10 @@
+using IdemPipeline.Sample.Persistence;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
-using IdemPipeline.Api.Charges;
-using IdemPipeline.Api.Idempotency;
-using IdemPipeline.Domain.Idempotency;
-using IdemPipeline.Infrastructure.Persistence;
+using IdemPipeline.Sample.Charges;
+using IdemPipeline.Idempotency;
+using IdemPipeline.Persistence;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -143,7 +143,7 @@ public sealed class IdempotentIngestionTests(IdemPipelineApiFixture fixture) : I
 
         // Play a "slow winner": insert the key row in a transaction and keep it open (uncommitted).
         await using var scope = fixture.CreateScope();
-        var winnerDb = scope.ServiceProvider.GetRequiredService<IdemPipelineDbContext>();
+        var winnerDb = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
         await using var winnerTx = await winnerDb.Database.BeginTransactionAsync();
         winnerDb.IdempotencyKeys.Add(new IdempotencyKey(tenant, key, new string('0', 64), DateTimeOffset.UtcNow));
         await winnerDb.SaveChangesAsync();

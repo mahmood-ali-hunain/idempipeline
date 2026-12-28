@@ -1,6 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
-using IdemPipeline.Api.Charges;
+using IdemPipeline.Sample.Charges;
 using IdemPipeline.Tests.Infrastructure;
 
 namespace IdemPipeline.Tests.Security;
