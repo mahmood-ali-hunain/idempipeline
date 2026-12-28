@@ -13,6 +13,13 @@ namespace IdemPipeline.Api.Refunds;
 /// <summary>
 /// The second aggregate. It goes through exactly the same machinery as charges: the idempotency middleware,
 /// the transactional outbox, the dispatcher and the consumer inbox. Nothing in those is refund-specific.
+///
+/// A refund is validated against its charge (exists, same tenant, amount not above the charge, same currency),
+/// but it is its OWN aggregate: its outbox events use AggregateType "Refund" and AggregateId = refund id, so its
+/// sequence starts at 1. It is deliberately not sequenced against the Charge's event stream.
+///
+/// Not checked: the CUMULATIVE amount of several refunds against one charge. That needs a row lock on the charge
+/// (or a sum under serializable isolation) and is out of scope here; see docs/SECURITY.md "Known limits".
 /// </summary>
 public static class RefundEndpoints
 {
@@ -97,11 +104,40 @@ public static class RefundEndpoints
             return TypedResults.ValidationProblem(errors);
         }
 
+        // The charge must exist AND belong to the caller's tenant. One query for both, so a charge that exists
+        // under another tenant is indistinguishable from one that doesn't (404, never a hint it exists).
+        var charge = await db.Charges
+            .AsNoTracking()
+            .Where(c => c.Id == request.ChargeId && c.TenantId == idempotency.TenantId)
+            .Select(c => new { c.Amount, c.Currency })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (charge is null)
+        {
+            return TypedResults.Problem(statusCode: StatusCodes.Status404NotFound, title: "Charge not found.",
+                detail: "Charge not found.");
+        }
+
+        if (request.Amount > charge.Amount)
+        {
+            return TypedResults.Problem(statusCode: StatusCodes.Status422UnprocessableEntity,
+                title: "Refund amount exceeds charge amount.", detail: "Refund amount exceeds charge amount.");
+        }
+
+        // Charge.Currency is stored uppercase; Refund uppercases its own, so compare case-insensitively.
+        if (!string.Equals(request.Currency, charge.Currency, StringComparison.OrdinalIgnoreCase))
+        {
+            return TypedResults.Problem(statusCode: StatusCodes.Status422UnprocessableEntity,
+                title: "Currency mismatch.", detail: "Currency mismatch.");
+        }
+
         var now = clock.GetUtcNow();
         var refund = new Refund(idempotency.TenantId, idempotency.Key, request.ChargeId, request.Amount, request.Currency!, now);
 
         var payload = JsonSerializer.Serialize(
             new RefundCreatedEvent(refund.Id, refund.ChargeId, refund.Amount, refund.Currency, refund.TenantId), PayloadJson);
+
+        // A Refund is its OWN aggregate: AggregateId is the refund's id, not the charge's. Its event stream
+        // therefore starts at sequence 1 and is unrelated to the Charge's sequence.
         var outboxMessage = new OutboxMessage(
             AggregateType,
             refund.Id.ToString(),

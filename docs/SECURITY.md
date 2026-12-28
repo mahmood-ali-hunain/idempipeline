@@ -59,7 +59,7 @@ Please do not open a public issue. Email the maintainer (address in the reposito
 
 ## Known limits
 
-- The refund endpoint does not check the referenced charge (no existence, tenant or amount check). Real money movement needs it.
+- Refunds are validated against the charge (must exist for the caller's tenant, amount not above the charge, same currency; 404/422 otherwise). The CUMULATIVE amount of several refunds against one charge is not checked (it would need a row lock on the charge).
 - API keys are static configuration, not a database-backed registry; rotation needs a deploy.
 - `GET /api/dlq` still shows tenant-less dead letters to every tenant (by design: such rows have no owner to filter on).
 - Rate-limit state is in memory per instance; behind several instances the limits are per instance.

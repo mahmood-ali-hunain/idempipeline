@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Json;
+using IdemPipeline.Api.Charges;
 using IdemPipeline.Api.Refunds;
 using IdemPipeline.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -12,8 +14,14 @@ public sealed class RefundIdempotencyTests(IdemPipelineApiFixture fixture) : ICl
     {
         var tenant = TestHttp.NewTenant();
         var key = TestHttp.NewKey();
-        var body = new { chargeId = Guid.NewGuid(), amount = 5.25m, currency = "USD" };
         using var client = fixture.CreateClient();
+
+        // Refunds are validated against a real charge of the same tenant.
+        using var chargeResponse = await TestHttp.PostAsync(client, "/api/charges", tenant, TestHttp.NewKey(),
+            new { amount = 20m, currency = "USD" });
+        Assert.Equal(HttpStatusCode.Created, chargeResponse.StatusCode);
+        var charge = await chargeResponse.Content.ReadFromJsonAsync<ChargeResponse>();
+        var body = new { chargeId = charge!.ChargeId, amount = 5.25m, currency = "USD" };
 
         // A shared start gate so all 10 requests leave as close to the same instant as possible.
         var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

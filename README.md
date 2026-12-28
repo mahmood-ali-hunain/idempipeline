@@ -142,7 +142,7 @@ To run the API outside Docker: `docker compose up -d postgres redis`, then
 | Endpoint | Role | Purpose |
 |---|---|---|
 | `POST /api/charges`, `GET /api/charges[/{id}]` | tenant | Create and read charges |
-| `POST /api/refunds`, `GET /api/refunds[/{id}]` | tenant | Create and read refunds |
+| `POST /api/refunds`, `GET /api/refunds[/{id}]` | tenant | Create and read refunds. The charge must exist for the tenant (404 otherwise), the amount must not exceed it and the currency must match (422) |
 | `POST /api/idempotency/{key}/resolve` | tenant | Resolve an `Uncertain` key (`confirmed` or `not-applied`) |
 | `GET /api/dlq` | tenant | List dead and quarantined messages |
 | `POST /api/dlq/{id}/replay` | admin | Replay a dead letter through the normal path |
@@ -152,6 +152,10 @@ To run the API outside Docker: `docker compose up -d postgres redis`, then
 | `GET /metrics` | admin in Production | Prometheus metrics |
 
 All writes require `Idempotency-Key`. Errors are RFC 9457 `application/problem+json`.
+
+**Refunds.** A refund is validated against its charge, but it is its **own aggregate**: its outbox events carry
+`AggregateType = "Refund"` and `AggregateId = <refund id>`, so its per-aggregate sequence starts at 1. It is not
+sequenced against the Charge's event stream. The cumulative total of several refunds against one charge is not checked.
 
 ## Design decisions
 
