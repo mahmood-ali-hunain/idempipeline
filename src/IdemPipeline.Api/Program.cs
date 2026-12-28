@@ -1,0 +1,185 @@
+using IdemPipeline.Api.Charges;
+using IdemPipeline.Api.Dlq;
+using IdemPipeline.Api.Health;
+using IdemPipeline.Api.Idempotency;
+using IdemPipeline.Api.Outbox;
+using IdemPipeline.Api.Refunds;
+using IdemPipeline.Api.Security;
+using IdemPipeline.Infrastructure;
+using IdemPipeline.Infrastructure.Outbox;
+using IdemPipeline.Infrastructure.Persistence;
+using IdemPipeline.Infrastructure.Pruning;
+using IdemPipeline.Infrastructure.Telemetry;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using OpenTelemetry;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
+using Prometheus;
+
+// Before anything touches prometheus-net's default registry: mirror the key IdemPipeline counters into
+// Prometheus counters for GET /metrics (and keep the default meter adapter from exporting them twice).
+IdemPipelineMetrics.StartPrometheusBridge();
+
+var builder = WebApplication.CreateBuilder(args);
+
+// ---- Security configuration + startup guards (fail fast, before anything listens) ----
+builder.Services.AddOptions<SecurityOptions>()
+    .Bind(builder.Configuration.GetSection(SecurityOptions.SectionName));
+var securityOptions = builder.Configuration.GetSection(SecurityOptions.SectionName).Get<SecurityOptions>() ?? new SecurityOptions();
+StartupGuards.Validate(builder.Environment, builder.Configuration, securityOptions);
+
+// Kestrel request limits (no effect on the in-memory test server).
+builder.WebHost.ConfigureKestrel(k =>
+{
+    k.AddServerHeader = false;
+    k.Limits.MaxRequestBodySize = 32 * 1024;
+    k.Limits.MaxRequestHeadersTotalSize = 16 * 1024;
+    k.Limits.MaxRequestLineSize = 8 * 1024;
+});
+
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);
+builder.Services.AddIdemPipelineAuth();
+builder.Services.AddIdemPipelineRateLimiting(builder.Configuration);
+
+// CORS only when origins are configured. Empty list = no CORS headers at all. Never AllowAnyOrigin, never credentials.
+var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()?
+    .Where(o => !string.IsNullOrWhiteSpace(o)).ToArray() ?? [];
+if (corsOrigins.Length > 0)
+{
+    builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
+        .WithOrigins(corsOrigins)
+        .WithMethods("GET", "POST", "PATCH")
+        .WithHeaders("X-Api-Key", "Idempotency-Key", "X-Tenant-Id", "Content-Type")));
+}
+
+// Every log line carries the current TraceId/SpanId (HTTP request, or the dispatcher's per-message span)
+// as a scope, without touching individual message templates.
+builder.Logging.Configure(o => o.ActivityTrackingOptions = ActivityTrackingOptions.TraceId | ActivityTrackingOptions.SpanId);
+builder.Logging.AddSimpleConsole(o => o.IncludeScopes = true);
+
+builder.Services.AddProblemDetails();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddIdemPipelinePersistence();
+builder.Services.AddIdemPipelineOutbox();
+
+// Same as Configure<IdempotencyOptions>(section), plus fail-fast validation: LockTimeoutSeconds = 0
+// would mean "wait forever" in PostgreSQL.
+builder.Services.AddOptions<IdempotencyOptions>()
+    .Bind(builder.Configuration.GetSection(IdempotencyOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddOptions<OutboxDispatcherOptions>()
+    .Bind(builder.Configuration.GetSection(OutboxDispatcherOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddOptions<OutboxReconciliationOptions>()
+    .Bind(builder.Configuration.GetSection(OutboxReconciliationOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddOptions<IdempotencyPruningOptions>()
+    .Bind(builder.Configuration.GetSection(IdempotencyPruningOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+var openTelemetry = builder.Services.AddOpenTelemetry()
+    .WithMetrics(m => m
+        .AddAspNetCoreInstrumentation()
+        .AddRuntimeInstrumentation()
+        .AddMeter(IdemPipelineMetrics.Name))
+    .WithTracing(t => t
+        .AddAspNetCoreInstrumentation()
+        .AddNpgsql()
+        .AddSource(IdemPipelineMetrics.Name));
+
+// Export only when a collector is configured (standard OTEL_EXPORTER_OTLP_ENDPOINT variable).
+if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+{
+    openTelemetry.UseOtlpExporter();
+}
+
+builder.Services.AddHealthChecks()
+    .AddCheck<PostgresHealthCheck>("postgres", tags: ["ready"])
+    .AddCheck<OutboxLagHealthCheck>("outbox_lag", tags: ["ready"]);
+
+var app = builder.Build();
+
+if (securityOptions.AllowHeaderTenantFallback)
+{
+    // Production never gets here (StartupGuards throws). Loud on purpose: this mode trusts X-Tenant-Id.
+    app.Logger.LogWarning("Security:AllowHeaderTenantFallback is ON: requests without X-Api-Key are trusted on X-Tenant-Id. Development/Testing only.");
+}
+
+if (app.Environment.IsDevelopment())
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<IdemPipelineDbContext>().Database.MigrateAsync();
+}
+
+// Outermost: turns unhandled exceptions into a 500 problem response. The idempotency middleware
+// has already rolled back by the time an exception reaches here.
+app.UseExceptionHandler();
+
+var edgeHardening = !app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing");
+if (edgeHardening)
+{
+    app.UseForwardedHeaders();
+    app.UseHttpsRedirection();
+}
+
+app.UseMiddleware<SecurityHeadersMiddleware>();
+
+// Routing first so auth, rate limiting and the idempotency middleware can see which endpoint matched.
+app.UseRouting();
+
+if (corsOrigins.Length > 0)
+{
+    app.UseCors();
+}
+
+// Prometheus HTTP request metrics. Before auth, so 401/403/429 answers are counted too.
+app.UseHttpMetrics();
+
+// Order matters: authentication BEFORE the idempotency middleware, which reads the tenant from the principal.
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+app.UseMiddleware<IdempotencyMiddleware>();
+
+// Liveness: the process answers. Readiness: Postgres reachable and the outbox isn't backing up.
+// Degraded still answers 200 (JSON "status": "Degraded"); Unhealthy answers 503. Bodies are JSON, see HealthResponseWriter.
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false,
+    ResponseWriter = HealthResponseWriter.WriteLiveAsync,
+});
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = HealthResponseWriter.WriteReadyAsync,
+});
+
+app.MapChargeEndpoints();
+app.MapRefundEndpoints();
+app.MapDlqEndpoints();
+app.MapIdempotencyResolveEndpoints();
+app.MapOutboxEndpoints();
+app.MapAuditEndpoints();
+
+// GET /metrics in Prometheus text format. Anonymous unless Security:RequireAuthForMetrics is true (then Admin only).
+var metrics = app.MapMetrics();
+if (securityOptions.RequireAuthForMetrics)
+{
+    metrics.RequireAuthorization(AuthPolicies.Admin);
+}
+
+await app.RunAsync();
+
+// Exposes Program to WebApplicationFactory<Program> in the test project.
+public partial class Program { }

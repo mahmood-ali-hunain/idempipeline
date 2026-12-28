@@ -1,0 +1,56 @@
+# Local dev dependencies for IdemPipeline. Credentials are dev-only.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: idempipeline-postgres
+    environment:
+      POSTGRES_USER: idempipeline
+      # Dev default. Override with POSTGRES_PASSWORD in your shell or a .env file (see .env.example).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-idempipeline}
+      POSTGRES_DB: idempipeline
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U idempipeline -d idempipeline"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: idempipeline-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # The API itself, built from src/IdemPipeline.Api/Dockerfile. Reachable on http://localhost:5080.
+  api:
+    build:
+      context: .
+      dockerfile: src/IdemPipeline.Api/Dockerfile
+    container_name: idempipeline-api
+    environment:
+      # Same credentials as the postgres service above; "postgres" is its compose service name.
+      ConnectionStrings__Postgres: "Host=postgres;Database=idempipeline;Username=idempipeline;Password=${POSTGRES_PASSWORD:-idempipeline}"
+      # Development applies the EF migrations at startup (Program.cs) and enables the ?simulate-* fault-injection hooks.
+      # Without it the container would start against an empty database. Local stack only.
+      ASPNETCORE_ENVIRONMENT: Development
+    ports:
+      - "5080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:

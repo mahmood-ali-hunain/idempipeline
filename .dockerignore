@@ -1,0 +1,11 @@
+# Keep the build context small and the layer cache stable.
+**/bin/
+**/obj/
+.vs/
+*.user
+.git/
+**/node_modules/
+
+# Not needed at runtime (and not copied by src/IdemPipeline.Api/Dockerfile).
+tests/
+docs/
