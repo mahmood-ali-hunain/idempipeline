@@ -95,3 +95,16 @@ public static class SecurityHttp
         HttpClient client, string? apiKey, string? tenantHeader, string? key, object? body = null, string query = "") =>
         SendAsync(client, HttpMethod.Post, "/api/charges" + query, apiKey, tenantHeader, key, body ?? new { amount = 10m, currency = "USD" });
 }
+
+/// <summary>Real API-key auth (no header fallback) with a tiny per-IP budget, to prove failed auth is throttled.</summary>
+public sealed class BadKeyFloodFixture : IdemPipelineApiFixture
+{
+    public const int PerIpPerMinute = 5;
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseSetting("Security:AllowHeaderTenantFallback", "false");
+        builder.UseSetting("RateLimiting:GlobalPerIpPerMinute", PerIpPerMinute.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        TestKeys.Apply(builder);
+    }
+}
