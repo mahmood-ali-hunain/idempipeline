@@ -23,6 +23,8 @@ IdemPipeline handles payment-shaped data, so the HTTP edge is treated as hostile
 - **Edge hardening:** security headers on every response (`nosniff`, `DENY`, `no-referrer`, locked-down `Permissions-Policy` and CSP, HSTS outside Development over HTTPS), CORS only for configured origins and never with credentials, forwarded-headers + HTTPS redirection outside Development/Testing, generic ProblemDetails for unhandled errors.
 - **Input validation:** key format; amount in (0, 1,000,000]; currency exactly three uppercase letters; refund `chargeId` not empty. A rejected request rolls back, so it never consumes its idempotency key.
 - **Audit log:** `AuditLogs` rows for DLQ replay and idempotency resolve, written in the same transaction as the action (a failed action leaves no row). Actor key id, role, action, target id, tenant, source IP. No payloads. Read with `GET /api/audit` (Admin).
+- **Error text:** `GET /api/dlq` returns a fixed `errorCode` and the generic message "Processing failed" to tenants. The raw exception text (which can include hostnames or SQL) is stored for operators but returned by no endpoint.
+- **Rate limiting before authorization:** the per-IP limiter runs before the authorization step, so requests with a bad `X-Api-Key` count against it.
 - **Supply chain:** CI fails on vulnerable NuGet packages (including transitive); Dependabot checks NuGet and GitHub Actions weekly.
 
 ## OWASP API Security Top 10 (2023)
