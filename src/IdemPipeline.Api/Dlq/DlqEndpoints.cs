@@ -23,6 +23,13 @@ public sealed record DlqReplayResponse(bool Replayed, Guid Id);
 /// </summary>
 public static class DlqEndpoints
 {
+    /// <summary>
+    /// What tenants see instead of the stored exception text, which can name hosts, connection strings or SQL.
+    /// The raw text stays in DeadLetterMessages.ErrorMessage (and the server logs); no endpoint returns it.
+    /// ErrorCode is one of the fixed DeadLetterMessage constants, so it is safe to show.
+    /// </summary>
+    public const string GenericErrorMessage = "Processing failed";
+
     public const int DefaultListLimit = 100;
     public const int MaxListLimit = 500;
 
@@ -51,7 +58,7 @@ public static class DlqEndpoints
             .Where(d => d.ReplayedAt == null && (d.TenantId == null || d.TenantId == tenantId))
             .OrderByDescending(d => d.DeadLetteredAt)
             .Take(take)
-            .Select(d => new DlqItem(d.Id, d.SourceType, d.SourceMessageId, d.ErrorCode, d.ErrorMessage, d.DeadLetteredAt))
+            .Select(d => new DlqItem(d.Id, d.SourceType, d.SourceMessageId, d.ErrorCode, GenericErrorMessage, d.DeadLetteredAt))
             .ToListAsync(cancellationToken);
 
         return TypedResults.Ok(new DlqListResponse(items));

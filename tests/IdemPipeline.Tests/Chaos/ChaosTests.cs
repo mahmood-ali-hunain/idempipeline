@@ -98,7 +98,7 @@ public sealed class ChaosTests(ChaosApiFixture fixture, DeadDispatcherApiFixture
 
         // 2. A worker that died mid-batch: it claimed this row (Processing) and its lease has run out.
         var orphaned = TestMessages.ChargeCreated(tenantId: tenant);
-        orphaned.MarkProcessing(leaseUntil: DateTimeOffset.UtcNow.AddSeconds(-1));
+        orphaned.MarkProcessing(leaseUntil: DateTimeOffset.UtcNow.AddSeconds(-1), leaseToken: Guid.NewGuid());
         await deadDispatcher.ExecuteAsync(async db =>
         {
             db.OutboxMessages.Add(orphaned);

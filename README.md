@@ -17,6 +17,10 @@ ordering and a dead-letter queue with safe replay. Exactly-once *delivery* is no
 when crashes are possible. The guarantee covers effects inside the service's own PostgreSQL database. An external
 call is exactly-once only if the external system also honors an idempotency key.
 
+**Scope.** This is a focused reference implementation of the pattern, not a drop-in payments platform. It has no broker
+adapter, a deliberately small domain (charges and refunds) and static API keys. The known gaps are listed in
+[docs/SECURITY.md](docs/SECURITY.md) ("Known limits") and in [docs/DESIGN.md](docs/DESIGN.md).
+
 ## Screenshots
 
 Captured from the running Docker Compose stack (see [scripts/capture-demo.ps1](scripts/capture-demo.ps1)).
@@ -92,6 +96,54 @@ Request lifecycle:
 
 More detail: [docs/DESIGN.md](docs/DESIGN.md).
 
+
+### Lifecycle of one charge
+
+The architecture diagram above shows the components. This sequence shows one request through the whole pipeline,
+including a duplicate, a failing consumer and an operator replay (names match the code and the tests).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Client
+    participant A as API + idempotency middleware
+    participant DB as PostgreSQL
+    participant D as Outbox dispatcher
+    participant P as Inbox-aware publisher
+    participant K as Consumer
+    actor Op as Operator (admin)
+
+    C->>A: POST /api/charges (Idempotency-Key, X-Api-Key)
+    A->>DB: BEGIN, INSERT idempotency key (unique on tenant + key)
+    A->>DB: INSERT charge + INSERT outbox row (sequence 1)
+    A->>DB: store response on the key row, COMMIT
+    A-->>C: 201 Created
+    C->>A: same POST again (retry)
+    A->>DB: INSERT key hits the unique index
+    A-->>C: 200 stored response, Idempotency-Replayed true
+
+    loop poll
+        D->>DB: claim Pending rows (FOR UPDATE SKIP LOCKED), set lease token
+    end
+    D->>P: publish(message)
+    P->>DB: BEGIN, INSERT inbox row ON CONFLICT DO NOTHING
+    alt already in the inbox
+        P-->>D: duplicate, skipped
+    else new message
+        P->>DB: lock aggregate sequence row, check sequence = last + 1
+        P->>K: apply effect (same transaction)
+        P->>DB: COMMIT
+    end
+    D->>DB: UPDATE status WHERE lease token still matches
+
+    Note over D,DB: Publish keeps failing: backoff, then dead letter after MaxAttempts
+    D->>DB: status DeadLettered + dead-letter row (one transaction)
+    Op->>A: POST /api/dlq/{id}/replay
+    A->>DB: claim dead letter, reset ORIGINAL outbox row to Pending
+    D->>P: publish again, original message id
+    P->>DB: inbox + sequence checks again, no double apply
+```
+
 ## Guarantees
 
 | Scenario | Behavior |
@@ -105,6 +157,23 @@ More detail: [docs/DESIGN.md](docs/DESIGN.md).
 | Dead-letter replay | Re-enters through dispatcher and inbox; no double apply. |
 | Uncertain external outcome | Key is marked `Uncertain`; retries get `409` until an operator calls the resolve endpoint. |
 | Multi-tenant isolation | Tenant comes from the API key claim; `X-Tenant-Id` is only cross-checked. |
+
+
+### Guarantee-to-test map
+
+Every row below is exercised by a test against a real PostgreSQL container. Note on "crash" scenarios: a crash
+mid-transaction is simulated with the `?simulate-failure=true` hook (forces a rollback inside the transaction), and a
+dispatcher that dies mid-batch is simulated by seeding a `Processing` row whose lease has expired. These tests do not
+kill an operating-system process.
+
+| Guarantee | Proving test class | Test |
+|---|---|---|
+| Concurrent duplicates: one effect, one outbox row | [IdempotentIngestionTests](tests/IdemPipeline.Tests/Idempotency/IdempotentIngestionTests.cs), [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [RefundIdempotencyTests](tests/IdemPipeline.Tests/Idempotency/RefundIdempotencyTests.cs) | `TenConcurrentIdenticalRequests_OnlyOneCharge`, `ConcurrentDuplicates_OnlyOneEffect_AndOutboxMessage` |
+| Crash mid-transaction: nothing persists, retry is safe | [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [IdempotentIngestionTests](tests/IdemPipeline.Tests/Idempotency/IdempotentIngestionTests.cs) | `Crash_MidTransaction_RollsBackKeyAndEffect`, `FailedRequest_AllowsRetryWithSameKey` |
+| Crash after commit: the outbox row is still published | [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [OutboxFencingTests](tests/IdemPipeline.Tests/Outbox/OutboxFencingTests.cs) | `WorkerKilledAfterCommit_OutboxStillPublishes`, `Dispatcher_LostLease_DoesNotOverwriteDispatchedState` |
+| Out-of-order events: quarantined, never applied | [InboxOrderingTests](tests/IdemPipeline.Tests/Inbox/InboxOrderingTests.cs), [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs) | `OutOfOrderMessage_IsQuarantined_NotApplied`, `OutOfOrder_Quarantined_NotApplied` |
+| Replay safety: no double apply, one winner | [DlqReplayTests](tests/IdemPipeline.Tests/Dlq/DlqReplayTests.cs), [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [InboxOrderingTests](tests/IdemPipeline.Tests/Inbox/InboxOrderingTests.cs) | `Replay_DoesNotDoubleApply`, `Replay_ConcurrentCalls_OnlyOneSucceeds`, `Consumer_ProcessesSameMessageOnce` |
+| Uncertain outcome: retries blocked until resolved | [UncertainStatusTests](tests/IdemPipeline.Tests/Idempotency/UncertainStatusTests.cs) | `Uncertain_BlocksRetryWith409`, `Resolve_Confirmed_AllowsSubsequentSuccess` |
 
 ## Quick start
 
@@ -134,15 +203,58 @@ Run the tests (Docker must be running; they start their own Postgres containers)
 dotnet test tests/IdemPipeline.Tests
 ```
 
-To run the API outside Docker: `docker compose up -d postgres redis`, then
+To run the API outside Docker: `docker compose up -d postgres`, then
 `dotnet run --project src/IdemPipeline.Api` (listens on `http://localhost:5080`).
+
+
+## Creating an API key
+
+Outside Development the API only accepts `X-Api-Key`. The configuration stores the **SHA-256 hash** of the key, never
+the key itself. The hash is the lowercase hex of the SHA-256 of the key's UTF-8 bytes.
+
+1. Generate a random key (32 random bytes as hex is 256 bits) and keep it secret:
+
+   ```bash
+   RAW_KEY=$(openssl rand -hex 32)
+   ```
+
+   ```powershell
+   $bytes = New-Object byte[] 32
+   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+   $RawKey = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+   ```
+
+2. Hash it:
+
+   ```bash
+   printf '%s' "$RAW_KEY" | sha256sum | cut -d' ' -f1
+   ```
+
+   ```powershell
+   $sha = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($RawKey))
+   ($sha | ForEach-Object { $_.ToString('x2') }) -join ''
+   ```
+
+3. Add an entry with the **hash**, as environment variables (a double underscore is the section separator; see
+   [.env.example](.env.example)) or under `Security:ApiKeys` in configuration:
+
+   ```bash
+   Security__ApiKeys__0__KeyId=acme-prod-1
+   Security__ApiKeys__0__KeyHash=<the 64-character hex from step 2>
+   Security__ApiKeys__0__TenantId=acme
+   Security__ApiKeys__0__Role=tenant        # or "admin" for operator endpoints
+   ```
+
+4. Give the raw key to the client, which sends it as `X-Api-Key: <raw key>`. The tenant is then taken from the
+   key's `TenantId`. To rotate, add a second entry, move clients over, then remove the old one (see
+   [docs/SECURITY.md](docs/SECURITY.md)).
 
 ## API overview
 
 | Endpoint | Role | Purpose |
 |---|---|---|
 | `POST /api/charges`, `GET /api/charges[/{id}]` | tenant | Create and read charges |
-| `POST /api/refunds`, `GET /api/refunds[/{id}]` | tenant | Create and read refunds |
+| `POST /api/refunds`, `GET /api/refunds[/{id}]` | tenant | Create and read refunds. The charge must exist for the tenant (404 otherwise), the amount must not exceed it and the currency must match (422) |
 | `POST /api/idempotency/{key}/resolve` | tenant | Resolve an `Uncertain` key (`confirmed` or `not-applied`) |
 | `GET /api/dlq` | tenant | List dead and quarantined messages |
 | `POST /api/dlq/{id}/replay` | admin | Replay a dead letter through the normal path |
@@ -153,11 +265,15 @@ To run the API outside Docker: `docker compose up -d postgres redis`, then
 
 All writes require `Idempotency-Key`. Errors are RFC 9457 `application/problem+json`.
 
+**Refunds.** A refund is validated against its charge, but it is its **own aggregate**: its outbox events carry
+`AggregateType = "Refund"` and `AggregateId = <refund id>`, so its per-aggregate sequence starts at 1. It is not
+sequenced against the Charge's event stream. The cumulative total of several refunds against one charge is not checked.
+
 ## Design decisions
 
 - **Unique index as the concurrency primitive.** A check-then-insert on the key races: two requests can both see
-  "not exists". `INSERT` against a unique index on `(TenantId, Key)` lets PostgreSQL pick one winner. Redis is never
-  in the correctness path.
+  "not exists". `INSERT` against a unique index on `(TenantId, Key)` lets PostgreSQL pick one winner. The database is the only
+  coordination point; no external lock or cache is involved.
 - **Transactional outbox with a lease-based claim.** The event row commits with the business change. The
   dispatcher claims rows with `FOR UPDATE SKIP LOCKED` and sets a lease (`ProcessingLeaseSeconds`), so a crashed
   worker's rows become claimable again. A reconciliation service reports rows stuck past a multiple of the lease.
@@ -191,10 +307,11 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
 ## Observability and operations
 
 - OpenTelemetry metrics and traces (meter and source `IdemPipeline`), exported over OTLP when
-  `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Counters cover requests, duplicates, conflicts, dispatches, dead letters,
-  replays and stuck rows; a histogram records outbox lag.
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Counters cover requests, duplicates, conflicts, dispatches, dead letters and
+  replays; a histogram records outbox lag; `idempipeline.outbox.stuck` is a **gauge** holding the number of outbox rows
+  currently stuck in `Processing`, replaced (not incremented) on every reconciliation check.
 - Prometheus endpoint at `/metrics` mirroring the main counters (`idempipeline_idempotency_duplicates_total`,
-  `idempipeline_outbox_dispatched_total`, and others).
+  `idempipeline_outbox_dispatched_total`, and others) plus the gauge `idempipeline_outbox_stuck`. The mirrors are unlabelled.
 - `/health/live` and `/health/ready` return JSON; readiness checks Postgres and outbox lag
   (`Degraded` above 10, `Unhealthy` above 100 rows unpublished for more than 5 minutes). Check bodies never contain
   exception text.
@@ -203,15 +320,15 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
 
 ## Testing
 
-The suite has 69 integration and chaos tests that run against real PostgreSQL in Testcontainers; no database fakes. It passed in three consecutive runs. Categories:
+The suite is made of integration and chaos tests that run against real PostgreSQL in Testcontainers (no database fakes). There are no unit or property tests yet, and time-dependent waits use real clocks and polling. Run it with `dotnet test`; CI runs it on pushes and pull requests to `main`. Categories:
 
 - Idempotency: concurrent duplicates, key reuse, missing headers, uncertain outcomes, refunds
-- Outbox dispatcher: lease claim, retries, dead-lettering
+- Outbox dispatcher: lease claim, retries, dead-lettering, lease-token fencing
 - Inbox and ordering: consumer dedupe, quarantine of gaps and stale events, notification consumer
 - DLQ: listing and replay without double apply
 - Security: API-key auth, tenant isolation, rate limiting, input validation, audit log, startup guards
 - Health and pruning
-- Chaos: crash mid-transaction, 10 parallel identical requests, dispatcher killed after commit and mid-batch,
+- Chaos (simulated failures, not real process kills): rollback mid-transaction, 10 parallel identical requests, a dispatcher restart that picks up an orphaned expired-lease row,
   out-of-order delivery, replay, lock timeout
 
 `scripts/loadtest.js` is a [k6](https://k6.io) script with a steady-load scenario and a same-key storm scenario

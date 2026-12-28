@@ -37,12 +37,25 @@ public static class IdemPipelineMetrics
     public static readonly Counter<long> DlqReplays =
         Meter.CreateCounter<long>("idempipeline.dlq.replays", description: "Dead letters sent back through the normal path.");
 
+    private static long _outboxStuck;
+
     /// <summary>
-    /// Stuck Processing rows seen by the reconciliation service, added once per check, so a row that stays
-    /// stuck is counted again on every check. Watch its rate, not its total.
+    /// Stuck Processing rows as of the latest reconciliation check: a point-in-time level, so a gauge, not a
+    /// counter (a row that stays stuck is not counted again on every check). Reads 0 until the first check.
+    /// Updated through <see cref="SetOutboxStuck"/>.
     /// </summary>
-    public static readonly Counter<long> OutboxStuckCount =
-        Meter.CreateCounter<long>("idempipeline.outbox.stuck", description: "Stuck outbox rows seen per reconciliation check (summed).");
+    public static readonly ObservableGauge<long> OutboxStuckCount =
+        Meter.CreateObservableGauge<long>(
+            "idempipeline.outbox.stuck",
+            () => Volatile.Read(ref _outboxStuck),
+            description: "Outbox rows currently stuck in Processing past their lease (set each reconciliation check).");
+
+    /// <summary>Sets the stuck-row gauge to the current count (replaces the previous value; call every check, including with 0).</summary>
+    public static void SetOutboxStuck(long count)
+    {
+        Volatile.Write(ref _outboxStuck, count);
+        PrometheusMirrors.OutboxStuck.Set(count);
+    }
 
     /// <summary>Commit-to-publish delay, measured when a message is dispatched.</summary>
     public static readonly Histogram<double> OutboxLagSeconds =
@@ -68,6 +81,9 @@ public static class IdemPipelineMetrics
         }
 
         Prometheus.Metrics.ConfigureMeterAdapter(o => o.InstrumentFilterPredicate = i => i.Meter.Name != Name);
+
+        // Touch the gauge so it is registered (and shows 0) from startup, before the first reconciliation check.
+        PrometheusMirrors.OutboxStuck.Set(Volatile.Read(ref _outboxStuck));
 
         var mirrors = new Dictionary<Instrument, Prometheus.Counter>
         {
@@ -113,5 +129,9 @@ public static class IdemPipelineMetrics
 
         public static readonly Prometheus.Counter DlqReplays = Prometheus.Metrics.CreateCounter(
             "idempipeline_dlq_replays_total", "Dead letters sent back through the normal path.");
+
+        /// <summary>Set directly by <see cref="SetOutboxStuck"/> (a gauge has no counter-style listener bridge).</summary>
+        public static readonly Prometheus.Gauge OutboxStuck = Prometheus.Metrics.CreateGauge(
+            "idempipeline_outbox_stuck", "Outbox rows currently stuck in Processing past their lease.");
     }
 }

@@ -147,9 +147,11 @@ if (corsOrigins.Length > 0)
 app.UseHttpMetrics();
 
 // Order matters: authentication BEFORE the idempotency middleware, which reads the tenant from the principal.
+// The rate limiter sits BEFORE authorization, so requests that authorization rejects (401/403) still count
+// against the per-IP limit instead of short-circuiting past it.
 app.UseAuthentication();
-app.UseAuthorization();
 app.UseRateLimiter();
+app.UseAuthorization();
 app.UseMiddleware<IdempotencyMiddleware>();
 
 // Liveness: the process answers. Readiness: Postgres reachable and the outbox isn't backing up.

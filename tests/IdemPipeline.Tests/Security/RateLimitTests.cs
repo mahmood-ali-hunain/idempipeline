@@ -42,3 +42,25 @@ public sealed class RateLimitTests(RateLimitFixture fixture) : IClassFixture<Rat
         Assert.Equal(HttpStatusCode.Created, other.StatusCode);
     }
 }
+
+/// <summary>The per-IP limiter runs before authorization, so rejected (401) requests count against it.</summary>
+public sealed class FailedAuthRateLimitTests(BadKeyFloodFixture fixture) : IClassFixture<BadKeyFloodFixture>
+{
+    [Fact]
+    [Trait("Category", "RateLimit")]
+    public async Task InvalidApiKeys_AreRateLimitedByIp_AfterTheBudget()
+    {
+        using var client = fixture.CreateClient();
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < BadKeyFloodFixture.PerIpPerMinute + 4; i++)
+        {
+            using var response = await SecurityHttp.SendAsync(client, HttpMethod.Get, "/api/charges", apiKey: $"not-a-real-key-{i}");
+            statuses.Add(response.StatusCode);
+        }
+
+        // The first PerIpPerMinute attempts reach authorization and are refused; the rest never get that far.
+        Assert.All(statuses.Take(BadKeyFloodFixture.PerIpPerMinute), s => Assert.Equal(HttpStatusCode.Unauthorized, s));
+        Assert.All(statuses.Skip(BadKeyFloodFixture.PerIpPerMinute), s => Assert.Equal(HttpStatusCode.TooManyRequests, s));
+    }
+}

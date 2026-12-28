@@ -8,7 +8,6 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
-    <PackageReference Include="StackExchange.Redis" />
     <!-- BackgroundService base class for the outbox dispatcher. -->
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
     <!-- Prometheus mirrors of the most important IdemPipeline counters (Telemetry/IdemPipelineMetrics.cs). -->

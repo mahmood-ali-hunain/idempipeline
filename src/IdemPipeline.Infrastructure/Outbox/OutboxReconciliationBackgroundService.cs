@@ -12,6 +12,11 @@ namespace IdemPipeline.Infrastructure.Outbox;
 /// Periodically reports outbox rows stuck in Processing far past their lease (see <see cref="StuckOutboxQuery"/>).
 /// Read-only: it never changes a row. A live dispatcher re-claims expired leases by itself, so a stuck row
 /// means no dispatcher is running, or one keeps dying on that row. That needs a human, not an automatic fix.
+///
+/// Lease tokens (<see cref="IdemPipeline.Domain.Outbox.OutboxMessage.LeaseToken"/>): because this service never
+/// reclaims or rewrites a row, it has no token to clear or set. Reclaiming is the dispatcher's job, and it
+/// always stamps a NEW token, which is what fences off the previous holder. Choosing "reconciliation reclaims
+/// the row" would have meant a second writer of the claim state; we kept a single one on purpose.
 /// </summary>
 public sealed partial class OutboxReconciliationBackgroundService(
     IServiceScopeFactory scopeFactory,
@@ -39,10 +44,11 @@ public sealed partial class OutboxReconciliationBackgroundService(
                         .Stuck(db, clock.GetUtcNow(), reconciliation, dispatcher)
                         .CountAsync(stoppingToken);
 
+                    // A level, not an increment: every check replaces the gauge with the current count (0 included).
+                    IdemPipelineMetrics.SetOutboxStuck(stuck);
                     if (stuck > 0)
                     {
                         LogStuck(logger, stuck, reconciliation.StuckMultiplier, dispatcher.ProcessingLeaseSeconds);
-                        IdemPipelineMetrics.OutboxStuckCount.Add(stuck);
                     }
                 }
 

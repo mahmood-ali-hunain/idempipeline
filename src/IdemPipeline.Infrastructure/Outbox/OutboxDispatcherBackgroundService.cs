@@ -97,7 +97,8 @@ public sealed partial class OutboxDispatcherBackgroundService(
         var leaseUntil = clock.GetUtcNow().AddSeconds(_options.ProcessingLeaseSeconds);
         foreach (var message in batch)
         {
-            message.MarkProcessing(leaseUntil);
+            // A fresh token per claim: only the holder of this exact token may write the final status.
+            message.MarkProcessing(leaseUntil, Guid.NewGuid());
         }
 
         await db.SaveChangesAsync(ct);
@@ -128,31 +129,44 @@ public sealed partial class OutboxDispatcherBackgroundService(
             activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
         }
 
-        // The publisher may have used (and cleared) the same scoped DbContext; start clean and
-        // track the claimed row so only the columns changed below are written.
+        // The publisher may have used (and cleared) the same scoped DbContext; start clean.
+        // The claimed row is not re-attached: every status write below is a conditional UPDATE
+        // fenced on the lease token this dispatcher was given at claim time.
         db.ChangeTracker.Clear();
-        db.OutboxMessages.Attach(message);
 
+        var token = message.LeaseToken ?? throw new InvalidOperationException("Outbox message was dispatched without a lease token.");
         var now = clock.GetUtcNow();
         if (failure is null)
         {
             message.MarkDispatched();
-            await db.SaveChangesAsync(ct);
-            IdemPipelineMetrics.OutboxDispatched.Add(1);
-            IdemPipelineMetrics.OutboxLagSeconds.Record(Math.Max(0, (now - message.CreatedAt).TotalSeconds));
+            if (await WriteStatusIfLeaseHeldAsync(db, message, token, ct))
+            {
+                IdemPipelineMetrics.OutboxDispatched.Add(1);
+                IdemPipelineMetrics.OutboxLagSeconds.Record(Math.Max(0, (now - message.CreatedAt).TotalSeconds));
+            }
+
             return;
         }
 
         var deadLettered = message.RecordFailure(now, _options.MaxAttempts, _options.Backoff);
         if (!deadLettered)
         {
-            await db.SaveChangesAsync(ct);
+            if (!await WriteStatusIfLeaseHeldAsync(db, message, token, ct))
+            {
+                return;
+            }
         }
         else
         {
             // The status change and the DLQ row commit together: a dead-lettered message is always visible in the DLQ.
+            // If the lease was lost, neither is written (no spurious DLQ row for a message another dispatcher owns).
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            await db.SaveChangesAsync(ct);
+            if (!await WriteStatusIfLeaseHeldAsync(db, message, token, ct))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return;
+            }
+
             await DeadLetterWriter.UpsertAsync(db, new DeadLetterMessage(
                 DeadLetterMessage.OutboxSource,
                 message.Id,
@@ -178,6 +192,41 @@ public sealed partial class OutboxDispatcherBackgroundService(
             LogPublishFailed(logger, failure, message.Id, message.Attempts, message.NextAttemptAt);
         }
     }
+
+    /// <summary>
+    /// Writes the message's new state only while this dispatcher still holds the lease:
+    /// <c>UPDATE ... WHERE "Id" = @id AND "LeaseToken" = @token</c>, clearing the token. Zero rows means the
+    /// lease expired and another dispatcher re-claimed the row; its state is not ours to overwrite.
+    /// </summary>
+    private async Task<bool> WriteStatusIfLeaseHeldAsync(IdemPipelineDbContext db, OutboxMessage message, Guid token, CancellationToken ct)
+    {
+        var id = message.Id;
+        var status = message.Status;
+        var attempts = message.Attempts;
+        var nextAttemptAt = message.NextAttemptAt;
+        var deadLetteredAt = message.DeadLetteredAt;
+
+        var rows = await db.OutboxMessages
+            .Where(m => m.Id == id && m.LeaseToken == token)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(m => m.Status, status)
+                .SetProperty(m => m.Attempts, attempts)
+                .SetProperty(m => m.NextAttemptAt, nextAttemptAt)
+                .SetProperty(m => m.DeadLetteredAt, deadLetteredAt)
+                .SetProperty(m => m.LeaseToken, (Guid?)null), ct);
+
+        if (rows == 0)
+        {
+            LogLeaseLost(logger, id);
+            return false;
+        }
+
+        return true;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Lease lost — another dispatcher claimed this row. Skipping status write. (message {MessageId})")]
+    private static partial void LogLeaseLost(ILogger logger, Guid messageId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Outbox dispatcher batch failed; retrying after a short delay.")]
     private static partial void LogBatchFailed(ILogger logger, Exception exception);

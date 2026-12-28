@@ -66,17 +66,28 @@ public sealed class OutboxMessage
 
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>
+    /// Fencing token: a fresh value at every claim, null whenever the row is not claimed.
+    /// A dispatcher may write a final status only while the stored token still equals the one it
+    /// was given at claim time. If its lease expired and another dispatcher re-claimed the row, the
+    /// tokens differ and the stale write is skipped.
+    /// </summary>
+    public Guid? LeaseToken { get; private set; }
+
     /// <summary>A dispatcher claimed the row. Until <paramref name="leaseUntil"/> no other dispatcher will.</summary>
-    public void MarkProcessing(DateTimeOffset leaseUntil)
+    /// <param name="leaseToken">Fresh per claim; the fence for the final status write.</param>
+    public void MarkProcessing(DateTimeOffset leaseUntil, Guid leaseToken)
     {
         Status = OutboxStatus.Processing;
         NextAttemptAt = leaseUntil;
+        LeaseToken = leaseToken;
     }
 
     public void MarkDispatched()
     {
         Status = OutboxStatus.Dispatched;
         NextAttemptAt = null;
+        LeaseToken = null;
     }
 
     /// <summary>
@@ -90,6 +101,7 @@ public sealed class OutboxMessage
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
 
         Attempts++;
+        LeaseToken = null;
         if (Attempts >= maxAttempts)
         {
             Status = OutboxStatus.DeadLettered;
@@ -113,5 +125,6 @@ public sealed class OutboxMessage
         Attempts = 0;
         NextAttemptAt = now;
         DeadLetteredAt = null;
+        LeaseToken = null;
     }
 }
