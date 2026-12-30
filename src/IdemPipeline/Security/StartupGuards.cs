@@ -12,6 +12,30 @@ public static partial class StartupGuards
     [GeneratedRegex("^[0-9a-fA-F]{64}$")]
     private static partial Regex Sha256Hex();
 
+    /// <summary>Throws when an API key entry is malformed (any environment). Names the entry's id only, never its hash.</summary>
+    internal static void ValidateApiKeyEntries(SecurityOptions security)
+    {
+        foreach (var entry in security.ApiKeys)
+        {
+            if (entry.KeyId.Length == 0 || !Sha256Hex().IsMatch(entry.KeyHash) || entry.TenantId.Length == 0
+                || !(string.Equals(entry.Role, SecurityRoles.Tenant, StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(entry.Role, SecurityRoles.Admin, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException(
+                    $"Security:ApiKeys entry '{entry.KeyId}' is invalid: it needs a KeyId, a TenantId, a 64-character SHA-256 hex KeyHash and Role 'tenant' or 'admin'.");
+            }
+        }
+    }
+
+    /// <summary>Throws when the header tenant fallback is on in Production.</summary>
+    internal static void ValidateNoHeaderFallbackInProduction(IHostEnvironment environment, SecurityOptions security)
+    {
+        if (environment.IsProduction() && security.AllowHeaderTenantFallback)
+        {
+            throw new InvalidOperationException("Security:AllowHeaderTenantFallback must be false in Production.");
+        }
+    }
+
     /// <summary>
     /// Throws when <paramref name="security"/> has a malformed API key entry (any environment), or, in Production,
     /// when the configuration is unsafe: header tenant fallback on, no API keys, a missing or development-default
@@ -24,27 +48,14 @@ public static partial class StartupGuards
         SecurityOptions security,
         IEnumerable<string>? productionForbiddenSettings = null)
     {
-        foreach (var entry in security.ApiKeys)
-        {
-            if (entry.KeyId.Length == 0 || !Sha256Hex().IsMatch(entry.KeyHash) || entry.TenantId.Length == 0
-                || !(string.Equals(entry.Role, SecurityRoles.Tenant, StringComparison.OrdinalIgnoreCase)
-                     || string.Equals(entry.Role, SecurityRoles.Admin, StringComparison.OrdinalIgnoreCase)))
-            {
-                // Message names the entry's id only, never its hash.
-                throw new InvalidOperationException(
-                    $"Security:ApiKeys entry '{entry.KeyId}' is invalid: it needs a KeyId, a TenantId, a 64-character SHA-256 hex KeyHash and Role 'tenant' or 'admin'.");
-            }
-        }
+        ValidateApiKeyEntries(security);
 
         if (!environment.IsProduction())
         {
             return;
         }
 
-        if (security.AllowHeaderTenantFallback)
-        {
-            throw new InvalidOperationException("Security:AllowHeaderTenantFallback must be false in Production.");
-        }
+        ValidateNoHeaderFallbackInProduction(environment, security);
 
         if (security.ApiKeys.Count == 0)
         {

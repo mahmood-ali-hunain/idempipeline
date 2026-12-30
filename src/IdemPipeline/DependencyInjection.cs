@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace IdemPipeline;
 
@@ -166,6 +167,10 @@ public static class IdemPipelineServiceCollectionExtensions
         {
             options.Configure(configure);
         }
+
+        // Fail the host at startup on a malformed key entry, or on the header tenant fallback in Production.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<SecurityOptions>, SecurityOptionsValidator>());
+        options.ValidateOnStart();
 
         return services.AddIdemPipelineAuth();
     }
