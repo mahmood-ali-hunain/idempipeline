@@ -1,17 +1,57 @@
 # IdemPipeline
 
 Exactly-once business effects for duplicate-prone events, on .NET 10 and PostgreSQL.
-
-```bash
-dotnet add package IdemPipeline --version 0.2.0
-```
-
-Package: <https://www.nuget.org/packages/IdemPipeline> (library 0.2.0, `net10.0`). The repository also holds a sample app; the test suite has 108 tests.
-
-> Targets `net10.0` only (see [net8.0 TODO](docs/GETTING-STARTED.md#target-frameworks)).
+Idempotency keys, a transactional outbox, consumer inbox deduplication, per-aggregate ordering and a dead-letter queue with safe replay, as one ASP.NET Core library.
 
 [![CI](https://github.com/mahmood-ali-hunain/idempipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/mahmood-ali-hunain/idempipeline/actions/workflows/ci.yml)
 [![NuGet](https://img.shields.io/nuget/v/IdemPipeline.svg)](https://www.nuget.org/packages/IdemPipeline)
+
+## Install
+
+```bash
+dotnet add package IdemPipeline --version 0.2.1
+```
+
+- Supported framework: **.NET 10** (`net10.0`). Database: PostgreSQL (Npgsql / EF Core).
+- NuGet package 0.2.1 corresponds to repository tag `v0.2.2`.
+- The repository also holds a sample app; the test suite has 121 tests.
+- Package: <https://www.nuget.org/packages/IdemPipeline>
+
+## Quickstart
+
+```csharp
+// DbContext: register the library's tables next to your own.
+protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyIdemPipeline();
+
+// Program.cs
+builder.Services.AddIdemPipeline<AppDbContext>();
+builder.Services.AddIdemPipelineOutbox();
+// ...
+app.UseIdempotency<AppDbContext>();
+
+// In a POST endpoint: the effect and the event commit together with the idempotency key.
+db.Charges.Add(charge);
+await outbox.WriteAsync(new OutboxEvent("Charge", charge.Id.ToString(), 1, "ChargeCreated", json), ct);  // IOutboxWriter
+await db.SaveChangesAsync(ct);
+```
+
+The full wiring (inbox, security, health checks, admin endpoints) is under [Use it in your app](#use-it-in-your-app).
+
+## How it works
+
+![Architecture](https://raw.githubusercontent.com/mahmood-ali-hunain/idempipeline/main/docs/screenshots/architecture.png)
+
+![Lifecycle](https://raw.githubusercontent.com/mahmood-ali-hunain/idempipeline/main/docs/screenshots/lifecycle.png)
+
+The first diagram shows the components; the second follows one charge through the pipeline, including a duplicate, a failing consumer and an operator replay.
+
+## Documentation
+
+- [Getting started](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/GETTING-STARTED.md)
+- [Design](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/DESIGN.md)
+- [Security](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/SECURITY.md)
+- [Customization](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/CUSTOMIZATION.md)
+- [Migration guide](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/MIGRATION-GUIDE.md)
 
 ## Overview
 
@@ -29,7 +69,7 @@ call is exactly-once only if the external system also honors an idempotency key.
 **Scope.** The repository holds the reusable library (`src/IdemPipeline`) and a sample application (`src/IdemPipeline.Sample`:
 charges and refunds, static API keys). The library has no broker adapter and ships no migrations: you generate them from your own
 DbContext. The sample is a demonstration, not a payments platform. The known gaps are listed in
-[docs/SECURITY.md](docs/SECURITY.md) ("Known limits") and in [docs/DESIGN.md](docs/DESIGN.md).
+[docs/SECURITY.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/SECURITY.md) ("Known limits") and in [docs/DESIGN.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/DESIGN.md).
 
 ## Use it in your app
 
@@ -55,9 +95,9 @@ await outbox.WriteAsync(new OutboxEvent("Charge", charge.Id.ToString(), 1, "Char
 await db.SaveChangesAsync(ct);
 ```
 
-Full walkthrough: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md). Extension points (tenant resolution, publishers,
-consumers, admin policy): [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md). Adding it to an existing app:
-[docs/MIGRATION-GUIDE.md](docs/MIGRATION-GUIDE.md). A complete working host: [src/IdemPipeline.Sample](src/IdemPipeline.Sample).
+Full walkthrough: [docs/GETTING-STARTED.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/GETTING-STARTED.md). Extension points (tenant resolution, publishers,
+consumers, admin policy): [docs/CUSTOMIZATION.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/CUSTOMIZATION.md). Adding it to an existing app:
+[docs/MIGRATION-GUIDE.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/MIGRATION-GUIDE.md). A complete working host: [src/IdemPipeline.Sample](https://github.com/mahmood-ali-hunain/idempipeline/tree/main/src/IdemPipeline.Sample).
 
 **Using your own transport (broker, HTTP)?** Register it with `AddIdemPipelinePublisher<T>()`, not a plain
 `AddScoped<IEventPublisher, T>()`. A plain registration replaces the inbox-aware publisher, so messages are marked
@@ -68,68 +108,27 @@ builder.Services.AddIdemPipelineInbox();
 builder.Services.AddIdemPipelinePublisher<BrokerPublisher>();   // BrokerPublisher : IEventPublisher
 ```
 
-Details and the manual alternative: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md#publishing-ieventpublisher).
+Details and the manual alternative: [docs/CUSTOMIZATION.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/CUSTOMIZATION.md#publishing-ieventpublisher).
 
 ## Screenshots
 
-Captured from the running Docker Compose stack (see [scripts/capture-demo.ps1](scripts/capture-demo.ps1)).
+Captured from the running Docker Compose stack (see [scripts/capture-demo.ps1](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/scripts/capture-demo.ps1)).
 
 **Readiness probe**
 
-![Readiness probe](docs/screenshots/health-ready.png)
+![Readiness probe](https://raw.githubusercontent.com/mahmood-ali-hunain/idempipeline/main/docs/screenshots/health-ready.png)
 
 **Prometheus metrics**
 
-![Metrics](docs/screenshots/metrics.png)
+![Metrics](https://raw.githubusercontent.com/mahmood-ali-hunain/idempipeline/main/docs/screenshots/metrics.png)
 
 **Duplicate request demo** (first POST returns 201, identical retry returns 200 with the cached body, one charge stored)
 
-![Duplicate demo](docs/screenshots/duplicate-demo.png)
+![Duplicate demo](https://raw.githubusercontent.com/mahmood-ali-hunain/idempipeline/main/docs/screenshots/duplicate-demo.png)
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Client(["Client"])
-
-    subgraph API["Host app (IdemPipeline.Sample)"]
-        MW["Idempotency middleware<br/>Idempotency-Key + tenant"]
-        CE["POST /api/charges, /api/refunds"]
-        RES["POST /api/idempotency/{key}/resolve"]
-        RPL["POST /api/dlq/{id}/replay"]
-    end
-
-    subgraph PG["PostgreSQL"]
-        TX[["One transaction:<br/>IdempotencyKeys + business row + OutboxMessages"]]
-        INBOX[("InboxMessages<br/>unique (ConsumerName, MessageId)")]
-        SEQ[("AggregateSequences<br/>last applied sequence")]
-        DL[("DeadLetterMessages")]
-    end
-
-    subgraph BG["Background services"]
-        DISP["Outbox dispatcher<br/>FOR UPDATE SKIP LOCKED + lease"]
-        PUB["InboxAwareEventPublisher"]
-        CONS["Consumers<br/>audit, notification"]
-        REC["Reconciliation"]
-        PRUNE["Pruning"]
-    end
-
-    Client --> MW
-    MW --> CE
-    MW --> RES
-    MW --> RPL
-    CE -->|"key + effect + outbox row"| TX
-    DISP -->|"claim Pending rows"| TX
-    DISP --> PUB
-    PUB -->|"1. inbox insert, ON CONFLICT DO NOTHING"| INBOX
-    PUB -->|"2. sequence == last + 1?"| SEQ
-    PUB -->|"3. apply"| CONS
-    PUB -->|"gap or stale: quarantine"| DL
-    DISP -->|"attempts exhausted"| DL
-    RPL -->|"reset original outbox row to Pending"| TX
-    REC -.->|"reads stuck rows"| TX
-    PRUNE -.->|"deletes expired rows"| TX
-```
+Diagram: see [How it works](#how-it-works) above.
 
 Request lifecycle:
 
@@ -143,7 +142,7 @@ Request lifecycle:
 5. Out-of-order events and messages that exhaust their attempts go to the dead-letter table. A replay resets the
    original outbox row to `Pending`, so the message goes through steps 3 and 4 again with its original id.
 
-More detail: [docs/DESIGN.md](docs/DESIGN.md).
+More detail: [docs/DESIGN.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/DESIGN.md).
 
 
 ### Lifecycle of one charge
@@ -151,47 +150,7 @@ More detail: [docs/DESIGN.md](docs/DESIGN.md).
 The architecture diagram above shows the components. This sequence shows one request through the whole pipeline,
 including a duplicate, a failing consumer and an operator replay (names match the code and the tests).
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor C as Client
-    participant A as API + idempotency middleware
-    participant DB as PostgreSQL
-    participant D as Outbox dispatcher
-    participant P as Inbox-aware publisher
-    participant K as Consumer
-    actor Op as Operator (admin)
-
-    C->>A: POST /api/charges (Idempotency-Key, X-Api-Key)
-    A->>DB: BEGIN, INSERT idempotency key (unique on tenant + key)
-    A->>DB: INSERT charge + INSERT outbox row (sequence 1)
-    A->>DB: store response on the key row, COMMIT
-    A-->>C: 201 Created
-    C->>A: same POST again (retry)
-    A->>DB: INSERT key hits the unique index
-    A-->>C: 200 stored response, Idempotency-Replayed true
-
-    loop poll
-        D->>DB: claim Pending rows (FOR UPDATE SKIP LOCKED), set lease token
-    end
-    D->>P: publish(message)
-    P->>DB: BEGIN, INSERT inbox row ON CONFLICT DO NOTHING
-    alt already in the inbox
-        P-->>D: duplicate, skipped
-    else new message
-        P->>DB: lock aggregate sequence row, check sequence = last + 1
-        P->>K: apply effect (same transaction)
-        P->>DB: COMMIT
-    end
-    D->>DB: UPDATE status WHERE lease token still matches
-
-    Note over D,DB: Publish keeps failing: backoff, then dead letter after MaxAttempts
-    D->>DB: status DeadLettered + dead-letter row (one transaction)
-    Op->>A: POST /api/dlq/{id}/replay
-    A->>DB: claim dead letter, reset ORIGINAL outbox row to Pending
-    D->>P: publish again, original message id
-    P->>DB: inbox + sequence checks again, no double apply
-```
+Diagram: see [How it works](#how-it-works) above.
 
 ## Guarantees
 
@@ -217,12 +176,12 @@ kill an operating-system process.
 
 | Guarantee | Proving test class | Test |
 |---|---|---|
-| Concurrent duplicates: one effect, one outbox row | [IdempotentIngestionTests](tests/IdemPipeline.Tests/Idempotency/IdempotentIngestionTests.cs), [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [RefundIdempotencyTests](tests/IdemPipeline.Tests/Idempotency/RefundIdempotencyTests.cs) | `TenConcurrentIdenticalRequests_OnlyOneCharge`, `ConcurrentDuplicates_OnlyOneEffect_AndOutboxMessage` |
-| Crash mid-transaction: nothing persists, retry is safe | [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [IdempotentIngestionTests](tests/IdemPipeline.Tests/Idempotency/IdempotentIngestionTests.cs) | `Crash_MidTransaction_RollsBackKeyAndEffect`, `FailedRequest_AllowsRetryWithSameKey` |
-| Crash after commit: the outbox row is still published | [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [OutboxFencingTests](tests/IdemPipeline.Tests/Outbox/OutboxFencingTests.cs) | `WorkerKilledAfterCommit_OutboxStillPublishes`, `Dispatcher_LostLease_DoesNotOverwriteDispatchedState` |
-| Out-of-order events: quarantined, never applied | [InboxOrderingTests](tests/IdemPipeline.Tests/Inbox/InboxOrderingTests.cs), [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs) | `OutOfOrderMessage_IsQuarantined_NotApplied`, `OutOfOrder_Quarantined_NotApplied` |
-| Replay safety: no double apply, one winner | [DlqReplayTests](tests/IdemPipeline.Tests/Dlq/DlqReplayTests.cs), [ChaosTests](tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [InboxOrderingTests](tests/IdemPipeline.Tests/Inbox/InboxOrderingTests.cs) | `Replay_DoesNotDoubleApply`, `Replay_ConcurrentCalls_OnlyOneSucceeds`, `Consumer_ProcessesSameMessageOnce` |
-| Uncertain outcome: retries blocked until resolved | [UncertainStatusTests](tests/IdemPipeline.Tests/Idempotency/UncertainStatusTests.cs) | `Uncertain_BlocksRetryWith409`, `Resolve_Confirmed_AllowsSubsequentSuccess` |
+| Concurrent duplicates: one effect, one outbox row | [IdempotentIngestionTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Idempotency/IdempotentIngestionTests.cs), [ChaosTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [RefundIdempotencyTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Idempotency/RefundIdempotencyTests.cs) | `TenConcurrentIdenticalRequests_OnlyOneCharge`, `ConcurrentDuplicates_OnlyOneEffect_AndOutboxMessage` |
+| Crash mid-transaction: nothing persists, retry is safe | [ChaosTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [IdempotentIngestionTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Idempotency/IdempotentIngestionTests.cs) | `Crash_MidTransaction_RollsBackKeyAndEffect`, `FailedRequest_AllowsRetryWithSameKey` |
+| Crash after commit: the outbox row is still published | [ChaosTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [OutboxFencingTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Outbox/OutboxFencingTests.cs) | `WorkerKilledAfterCommit_OutboxStillPublishes`, `Dispatcher_LostLease_DoesNotOverwriteDispatchedState` |
+| Out-of-order events: quarantined, never applied | [InboxOrderingTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Inbox/InboxOrderingTests.cs), [ChaosTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Chaos/ChaosTests.cs) | `OutOfOrderMessage_IsQuarantined_NotApplied`, `OutOfOrder_Quarantined_NotApplied` |
+| Replay safety: no double apply, one winner | [DlqReplayTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Dlq/DlqReplayTests.cs), [ChaosTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Chaos/ChaosTests.cs), [InboxOrderingTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Inbox/InboxOrderingTests.cs) | `Replay_DoesNotDoubleApply`, `Replay_ConcurrentCalls_OnlyOneSucceeds`, `Consumer_ProcessesSameMessageOnce` |
+| Uncertain outcome: retries blocked until resolved | [UncertainStatusTests](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/tests/IdemPipeline.Tests/Idempotency/UncertainStatusTests.cs) | `Uncertain_BlocksRetryWith409`, `Resolve_Confirmed_AllowsSubsequentSuccess` |
 
 ## Quick start
 
@@ -285,7 +244,7 @@ the key itself. The hash is the lowercase hex of the SHA-256 of the key's UTF-8 
    ```
 
 3. Add an entry with the **hash**, as environment variables (a double underscore is the section separator; see
-   [.env.example](.env.example)) or under `Security:ApiKeys` in configuration:
+   [.env.example](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/.env.example)) or under `Security:ApiKeys` in configuration:
 
    ```bash
    Security__ApiKeys__0__KeyId=acme-prod-1
@@ -296,7 +255,7 @@ the key itself. The hash is the lowercase hex of the SHA-256 of the key's UTF-8 
 
 4. Give the raw key to the client, which sends it as `X-Api-Key: <raw key>`. The tenant is then taken from the
    key's `TenantId`. To rotate, add a second entry, move clients over, then remove the old one (see
-   [docs/SECURITY.md](docs/SECURITY.md)).
+   [docs/SECURITY.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/SECURITY.md)).
 
 ## API overview
 
@@ -343,7 +302,7 @@ sequenced against the Charge's event stream. The cumulative total of several ref
 
 ## Security
 
-Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md](docs/SECURITY.md)):
+Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/SECURITY.md)):
 
 - API keys are configured as SHA-256 hashes only and compared in constant time; raw keys are never stored or logged.
 - The tenant is a claim of the authenticated key. A mismatching `X-Tenant-Id` returns `403`.
@@ -374,7 +333,7 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
 
 ## Testing
 
-**108 tests** (77 original behavior tests, 27 consumer-API tests, plus 4 for publisher/inbox safety and the dispatched metric). The suite is made of integration and chaos tests that run against real PostgreSQL in Testcontainers (no database fakes). There are no unit or property tests yet, and time-dependent waits use real clocks and polling. Run it with `dotnet test`; CI runs it on pushes and pull requests to `main`. Categories:
+**121 tests**. The suite is made of integration and chaos tests that run against real PostgreSQL in Testcontainers (no database fakes). There are no unit or property tests yet, and time-dependent waits use real clocks and polling. Run it with `dotnet test`; CI runs it on pushes and pull requests to `main`. Categories:
 
 - Idempotency: concurrent duplicates, key reuse, missing headers, uncertain outcomes, refunds
 - Outbox dispatcher: lease claim, retries, dead-lettering, lease-token fencing
@@ -388,7 +347,7 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
 
 `scripts/loadtest.js` is a [k6](https://k6.io) script with a steady-load scenario and a same-key storm scenario
 (one `201`, nine `200` or `409`). With the API running: `k6 run scripts/loadtest.js`. See
-[scripts/README.md](scripts/README.md).
+[scripts/README.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/scripts/README.md).
 
 ## Prior art / Related packages
 
@@ -414,7 +373,7 @@ current NuGet listings.
 
 Other outbox/inbox libraries exist for .NET (for example MassTransit's transactional outbox and DotNetCore.CAP). They are
 generally embedded alongside a message broker; IdemPipeline ships no broker adapter.
-[docs/COMPARISON.md](docs/COMPARISON.md) compares them based on public documentation; verify before relying on it.
+[docs/COMPARISON.md](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/docs/COMPARISON.md) compares them based on public documentation; verify before relying on it.
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/mahmood-ali-hunain/idempipeline/blob/main/LICENSE).
