@@ -8,7 +8,7 @@
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
 
     <PackageId>IdemPipeline</PackageId>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Authors>Mahmood Ali Hunain</Authors>
     <Description>Exactly-once effects pipeline for ASP.NET Core on PostgreSQL: idempotency keys, transactional outbox, leased dispatcher, inbox dedupe, per-aggregate ordering, DLQ replay, uncertain outcomes, multi-tenant security and observability.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
