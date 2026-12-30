@@ -3,10 +3,10 @@
 Exactly-once business effects for duplicate-prone events, on .NET 10 and PostgreSQL.
 
 ```bash
-dotnet add package IdemPipeline
+dotnet add package IdemPipeline --version 0.2.0
 ```
 
-Published on NuGet: <https://www.nuget.org/packages/IdemPipeline> (library 0.1.0). Repository release v0.2.0 contains the library and the sample app, with 104 tests.
+Package: <https://www.nuget.org/packages/IdemPipeline> (library 0.2.0, `net10.0`). The repository also holds a sample app; the test suite has 108 tests.
 
 > Targets `net10.0` only (see [net8.0 TODO](docs/GETTING-STARTED.md#target-frameworks)).
 
@@ -58,6 +58,17 @@ await db.SaveChangesAsync(ct);
 Full walkthrough: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md). Extension points (tenant resolution, publishers,
 consumers, admin policy): [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md). Adding it to an existing app:
 [docs/MIGRATION-GUIDE.md](docs/MIGRATION-GUIDE.md). A complete working host: [src/IdemPipeline.Sample](src/IdemPipeline.Sample).
+
+**Using your own transport (broker, HTTP)?** Register it with `AddIdemPipelinePublisher<T>()`, not a plain
+`AddScoped<IEventPublisher, T>()`. A plain registration replaces the inbox-aware publisher, so messages are marked
+`Dispatched` but no `IInboxConsumer` runs. The helper runs your transport and then the inbox:
+
+```csharp
+builder.Services.AddIdemPipelineInbox();
+builder.Services.AddIdemPipelinePublisher<BrokerPublisher>();   // BrokerPublisher : IEventPublisher
+```
+
+Details and the manual alternative: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md#publishing-ieventpublisher).
 
 ## Screenshots
 
@@ -350,6 +361,11 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
   currently stuck in `Processing`, replaced (not incremented) on every reconciliation check.
 - Prometheus endpoint at `/metrics` mirroring the main counters (`idempipeline_idempotency_duplicates_total`,
   `idempipeline_outbox_dispatched_total`, and others) plus the gauge `idempipeline_outbox_stuck`. The mirrors are unlabelled.
+- The `/metrics` counters are per process and start at 0 on every start: they are exported by the process that runs the dispatcher
+  (`StartPrometheusBridge()` must be called in `Program.cs`, before `MapMetrics`). A freshly restarted container, or a scrape of a
+  different replica than the one that dispatched, reads `idempipeline_outbox_dispatched_total 0` even though rows are `Dispatched`
+  in the database. `idempipeline_outbox_dispatched_total` increments after the publisher returns and the lease-fenced status write
+  succeeds, so it can lag a published message by a moment. Use `rate()`/`increase()` in Prometheus, not absolute values.
 - `/health/live` and `/health/ready` return JSON; readiness checks Postgres and outbox lag
   (`Degraded` above 10, `Unhealthy` above 100 rows unpublished for more than 5 minutes). Check bodies never contain
   exception text.
@@ -358,7 +374,7 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
 
 ## Testing
 
-**104 tests** (77 original behavior tests, unchanged by the extraction, plus 27 consumer-API tests). The suite is made of integration and chaos tests that run against real PostgreSQL in Testcontainers (no database fakes). There are no unit or property tests yet, and time-dependent waits use real clocks and polling. Run it with `dotnet test`; CI runs it on pushes and pull requests to `main`. Categories:
+**108 tests** (77 original behavior tests, 27 consumer-API tests, plus 4 for publisher/inbox safety and the dispatched metric). The suite is made of integration and chaos tests that run against real PostgreSQL in Testcontainers (no database fakes). There are no unit or property tests yet, and time-dependent waits use real clocks and polling. Run it with `dotnet test`; CI runs it on pushes and pull requests to `main`. Categories:
 
 - Idempotency: concurrent duplicates, key reuse, missing headers, uncertain outcomes, refunds
 - Outbox dispatcher: lease claim, retries, dead-lettering, lease-token fencing
@@ -366,7 +382,7 @@ Summary (details, threat model and OWASP API Top 10 mapping in [docs/SECURITY.md
 - DLQ: listing and replay without double apply
 - Security: API-key auth, tenant isolation, rate limiting, input validation, audit log, startup guards
 - Health and pruning
-- Library consumer API: option validation at startup, production guards, `ApplyIdemPipeline`, `UseIdempotency<TDbContext>`, `IOutboxWriter`, custom `ITenantProvider` and `IEventPublisher`, admin endpoint policy
+- Library consumer API: option validation at startup, production guards, `ApplyIdemPipeline`, `UseIdempotency<TDbContext>`, `IOutboxWriter`, custom `ITenantProvider` and `IEventPublisher` (including `AddIdemPipelinePublisher<T>()` running inbox consumers), the dispatched metric, admin endpoint policy
 - Chaos (simulated failures, not real process kills): rollback mid-transaction, 10 parallel identical requests, a dispatcher restart that picks up an orphaned expired-lease row,
   out-of-order delivery, replay, lock timeout
 

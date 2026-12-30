@@ -21,12 +21,55 @@ The middleware answers `401` when no tenant is resolved, `400` when it is longer
 
 ## Publishing: `IEventPublisher`
 
-`AddIdemPipelineOutbox` registers a publisher that only logs. Register your transport (broker, HTTP call) as a scoped
-`IEventPublisher`; the dispatcher calls it for every claimed message, at least once. Make the receiver idempotent on the
-message id.
+`AddIdemPipelineOutbox` registers a publisher that only logs. The dispatcher calls the registered `IEventPublisher` for
+every claimed message, at least once, so make the receiver idempotent on the message id.
 
-`AddIdemPipelineInbox` **replaces** the publisher with `InboxAwareEventPublisher`, which delivers to in-process consumers.
-Call it before registering a custom publisher you want to win, or have your publisher call the inbox publisher.
+`AddIdemPipelineInbox` makes `InboxAwareEventPublisher` **the** `IEventPublisher`: it is what runs inbox dedupe,
+per-aggregate ordering and every `IInboxConsumer`.
+
+> **Footgun: a plain registration bypasses the inbox.** If you use the inbox and then register your own
+> `IEventPublisher` (`AddScoped<IEventPublisher, MyPublisher>()`), it replaces `InboxAwareEventPublisher`. Messages are
+> marked `Dispatched` and your publisher runs, but **no `IInboxConsumer` ever executes** and nothing reports an error.
+
+### Recommended: `AddIdemPipelinePublisher<T>()`
+
+Write your transport as an ordinary `IEventPublisher` and register it with the helper. The library runs your
+transport first, then `InboxAwareEventPublisher` (so consumers and dedupe still run):
+
+```csharp
+public sealed class BrokerPublisher(IBrokerClient broker) : IEventPublisher
+{
+    public Task PublishAsync(OutboxMessage message, CancellationToken ct) =>
+        broker.SendAsync(message.EventType, message.Payload, messageId: message.Id, ct);   // dedupe on message.Id downstream
+}
+
+builder.Services.AddIdemPipelineOutbox();
+builder.Services.AddIdemPipelineInbox();
+builder.Services.AddScoped<IInboxConsumer, ShipmentConsumer>();
+builder.Services.AddIdemPipelinePublisher<BrokerPublisher>();   // order vs AddIdemPipelineInbox does not matter
+```
+
+If your transport throws, the inbox step is skipped and the dispatcher retries the message with backoff.
+
+### Manual alternative: delegate to `InboxAwareEventPublisher`
+
+If you want full control over the order (for example inbox first, transport after), inject the public
+`InboxAwareEventPublisher` (registered by `AddIdemPipelineInbox`) and call it yourself:
+
+```csharp
+public sealed class MyPublisher(InboxAwareEventPublisher inbox, IBrokerClient broker) : IEventPublisher
+{
+    public async Task PublishAsync(OutboxMessage message, CancellationToken ct)
+    {
+        await broker.SendAsync(message.EventType, message.Payload, message.Id, ct);
+        await inbox.PublishAsync(message, ct);   // without this line the inbox consumers never run
+    }
+}
+
+builder.Services.AddScoped<IEventPublisher, MyPublisher>();   // after AddIdemPipelineInbox()
+```
+
+Not using the inbox at all (no `IInboxConsumer`)? Then a plain `AddScoped<IEventPublisher, MyPublisher>()` is correct.
 
 ## In-process consumers: `IInboxConsumer`
 

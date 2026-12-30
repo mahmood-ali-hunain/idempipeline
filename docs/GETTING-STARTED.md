@@ -6,11 +6,9 @@ and unique indexes). A complete host is in [src/IdemPipeline.Sample](../src/Idem
 ## 1. Install
 
 ```bash
-dotnet add package IdemPipeline --version 0.1.0
+dotnet add package IdemPipeline --version 0.2.0
 ```
 
-v0.1.0 is not on nuget.org yet. Until it is: `dotnet pack src/IdemPipeline -c Release -o artifacts`, then
-`dotnet nuget add source <path-to>/artifacts --name idempipeline-local`.
 
 ### Target frameworks
 
@@ -53,6 +51,7 @@ builder.Services.AddIdemPipelineSecurity(o => builder.Configuration.GetSection("
 builder.Services.AddIdemPipelineRateLimiting();
 
 builder.Services.AddScoped<IInboxConsumer, MyConsumer>();
+// Your own transport (broker, HTTP)? Use AddIdemPipelinePublisher<MyTransport>() so the inbox still runs. See CUSTOMIZATION.md.
 ```
 
 Every option is validated with data annotations and checked at startup: a bad value stops the host from starting.

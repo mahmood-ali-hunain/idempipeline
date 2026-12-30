@@ -46,7 +46,8 @@ public static class IdemPipelineServiceCollectionExtensions
 
     /// <summary>
     /// Outbox dispatcher (leased claims, fenced status writes, backoff, dead-lettering). The default
-    /// <see cref="IEventPublisher"/> only logs; register your own after this call, or add the inbox.
+    /// <see cref="IEventPublisher"/> only logs. Add your transport with <see cref="AddIdemPipelinePublisher{TPublisher}"/> (keeps the
+    /// inbox working), or register a plain <see cref="IEventPublisher"/> if you do not use the inbox.
     /// </summary>
     public static IServiceCollection AddIdemPipelineOutbox(
         this IServiceCollection services, Action<OutboxDispatcherOptions>? configure = null)
@@ -63,15 +64,39 @@ public static class IdemPipelineServiceCollectionExtensions
 
     /// <summary>
     /// Delivers outbox messages to every registered <see cref="IInboxConsumer"/> through inbox dedupe and
-    /// per-aggregate ordering. Replaces the default <see cref="IEventPublisher"/>: call it BEFORE registering a
-    /// custom publisher you want to win.
+    /// per-aggregate ordering. Makes <see cref="InboxAwareEventPublisher"/> THE <see cref="IEventPublisher"/> (and
+    /// registers it as a concrete service too).
+    /// <para>
+    /// WARNING: registering your own <see cref="IEventPublisher"/> afterwards replaces it, and the inbox and its
+    /// consumers then never run. To add a transport, use <see cref="AddIdemPipelinePublisher{TPublisher}"/>.
+    /// </para>
     /// </summary>
     public static IServiceCollection AddIdemPipelineInbox(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddScoped<LoggingEventPublisher>();
-        services.Replace(ServiceDescriptor.Scoped<IEventPublisher, InboxAwareEventPublisher>());
+        services.TryAddScoped<InboxAwareEventPublisher>();
+        services.Replace(ServiceDescriptor.Scoped<IEventPublisher>(sp => sp.GetRequiredService<InboxAwareEventPublisher>()));
+        return services;
+    }
+
+    /// <summary>
+    /// Registers <typeparamref name="TPublisher"/> as your transport (broker, HTTP call, ...) AND keeps inbox
+    /// delivery: for every message it runs <typeparamref name="TPublisher"/> first, then
+    /// <see cref="InboxAwareEventPublisher"/> (inbox dedupe, ordering, every <see cref="IInboxConsumer"/>).
+    /// Use it instead of <c>AddScoped&lt;IEventPublisher, T&gt;()</c> whenever the inbox is in use. Call it after
+    /// <see cref="AddIdemPipelineOutbox"/>; order relative to <see cref="AddIdemPipelineInbox"/> does not matter.
+    /// </summary>
+    public static IServiceCollection AddIdemPipelinePublisher<TPublisher>(this IServiceCollection services)
+        where TPublisher : class, IEventPublisher
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.TryAddScoped<LoggingEventPublisher>();
+        services.TryAddScoped<InboxAwareEventPublisher>();
+        services.AddScoped<TPublisher>();
+        services.Replace(ServiceDescriptor.Scoped<IEventPublisher, TransportThenInboxEventPublisher<TPublisher>>());
         return services;
     }
 

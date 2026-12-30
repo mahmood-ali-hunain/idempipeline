@@ -12,7 +12,7 @@
 5. **Tenant:** make sure every write has a tenant (claim, or your own `ITenantProvider`). Single-tenant app? Return a
    constant from a custom provider.
 6. **Move event publishing to the outbox.** Replace "save, then publish" with `IOutboxWriter.WriteAsync` + one
-   `SaveChangesAsync`. Register your transport as `IEventPublisher`. Keep the old publish path running until the outbox
+   `SaveChangesAsync`. Register your transport with `AddIdemPipelinePublisher<T>()` (not a plain `IEventPublisher`, which would bypass the inbox; see [CUSTOMIZATION](CUSTOMIZATION.md)). Keep the old publish path running until the outbox
    drains, then remove it.
 7. **Sequence numbers.** Per aggregate, start at 1 and increase by one. If you already have events in flight, start the
    new stream at 1 for new aggregates only; the inbox applies strictly `last + 1`.
