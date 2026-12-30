@@ -69,6 +69,21 @@ app.MapIdemPipelineAdminEndpoints(o => o.RequireAuthorizationPolicy = "Admin");
 
 `POST`/`PATCH` endpoints now require an `Idempotency-Key` header and an authenticated tenant.
 
+> **Order matters.** Keep exactly: `UseAuthentication` -> `UseRateLimiter` -> `UseAuthorization` -> `UseIdempotency<TDbContext>`. If the rate limiter runs after authorization, requests that fail authentication are rejected before they reach it and so skip the limits entirely, which lets an attacker guess keys without being throttled. Idempotency goes last because it needs the authenticated tenant.
+
+### Recommended Kestrel limits
+
+The idempotency middleware buffers the request body in order to hash it, so cap what Kestrel will accept:
+
+```csharp
+builder.WebHost.ConfigureKestrel(k =>
+{
+    k.Limits.MaxRequestBodySize = 32 * 1024;         // 32 KB: the body is buffered to be hashed
+    k.Limits.MaxRequestHeadersTotalSize = 16 * 1024; // 16 KB
+    k.Limits.MaxRequestLineSize = 8 * 1024;          // 8 KB
+});
+```
+
 ## 5. Write effect and event together
 
 ```csharp
