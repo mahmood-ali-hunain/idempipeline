@@ -65,3 +65,9 @@ Please do not open a public issue. Email the maintainer (address in the reposito
 - API keys are static configuration, not a database-backed registry; rotation needs a deploy.
 - `GET /api/dlq` still shows tenant-less dead letters to every tenant (by design: such rows have no owner to filter on).
 - Rate-limit state is in memory per instance; behind several instances the limits are per instance.
+
+## Cross-tenant surfaces and logging
+
+- `GET /api/dlq` lists dead letters that have no tenant to every tenant. It returns only id, source, error code and a generic message, never the payload.
+- `/api/audit` and `/api/outbox/stuck` span all tenants and are Admin-only. Protect them with `RequireAuthorizationPolicy`.
+- `LoggingEventPublisher` logs the aggregate type and id at Information level, never the payload.

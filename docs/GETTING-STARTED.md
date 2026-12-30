@@ -6,11 +6,9 @@ and unique indexes). A complete host is in [src/IdemPipeline.Sample](../src/Idem
 ## 1. Install
 
 ```bash
-dotnet add package IdemPipeline --version 0.1.0
+dotnet add package IdemPipeline --version 0.2.0
 ```
 
-v0.1.0 is not on nuget.org yet. Until it is: `dotnet pack src/IdemPipeline -c Release -o artifacts`, then
-`dotnet nuget add source <path-to>/artifacts --name idempipeline-local`.
 
 ### Target frameworks
 
@@ -53,6 +51,7 @@ builder.Services.AddIdemPipelineSecurity(o => builder.Configuration.GetSection("
 builder.Services.AddIdemPipelineRateLimiting();
 
 builder.Services.AddScoped<IInboxConsumer, MyConsumer>();
+// Your own transport (broker, HTTP)? Use AddIdemPipelinePublisher<MyTransport>() so the inbox still runs. See CUSTOMIZATION.md.
 ```
 
 Every option is validated with data annotations and checked at startup: a bad value stops the host from starting.
@@ -69,6 +68,21 @@ app.MapIdemPipelineAdminEndpoints(o => o.RequireAuthorizationPolicy = "Admin");
 ```
 
 `POST`/`PATCH` endpoints now require an `Idempotency-Key` header and an authenticated tenant.
+
+> **Order matters.** Keep exactly: `UseAuthentication` -> `UseRateLimiter` -> `UseAuthorization` -> `UseIdempotency<TDbContext>`. If the rate limiter runs after authorization, requests that fail authentication are rejected before they reach it and so skip the limits entirely, which lets an attacker guess keys without being throttled. Idempotency goes last because it needs the authenticated tenant.
+
+### Recommended Kestrel limits
+
+The idempotency middleware buffers the request body in order to hash it, so cap what Kestrel will accept:
+
+```csharp
+builder.WebHost.ConfigureKestrel(k =>
+{
+    k.Limits.MaxRequestBodySize = 32 * 1024;         // 32 KB: the body is buffered to be hashed
+    k.Limits.MaxRequestHeadersTotalSize = 16 * 1024; // 16 KB
+    k.Limits.MaxRequestLineSize = 8 * 1024;          // 8 KB
+});
+```
 
 ## 5. Write effect and event together
 
